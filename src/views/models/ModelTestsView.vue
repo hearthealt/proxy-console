@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NDataTable, NIcon, NInput, NProgress, NSelect, NTag, useMessage, type DataTableColumns } from 'naive-ui'
+import DataWorkspace from '@/components/ui/DataWorkspace.vue'
 import { PlayerPlay, PlayerStop, Refresh, Search } from '@vicons/tabler'
 import { getProbes, testModels } from '@/api/models'
 import { date, duration } from '@/utils/format'
@@ -61,54 +62,56 @@ onUnmounted(() => { mounted = false; loadGeneration++; controller?.abort(); if (
 
 <template>
   <div class="model-tests-page">
-    <div class="model-test-toolbar">
-      <div class="model-test-filters">
-        <n-select v-model:value="providerId" :disabled="busy" filterable :options="providers.map(p => ({ label: p.name, value: p.id }))" placeholder="选择渠道" aria-label="检测渠道" />
-        <n-input v-model:value="search" clearable placeholder="搜索模型" :input-props="{ autocomplete: 'off', 'aria-label': '搜索检测模型' }"><template #prefix><n-icon :component="Search" /></template></n-input>
-        <n-select v-model:value="status" :options="statusOptions" aria-label="模型检测状态" />
-      </div>
-      <div class="model-test-actions">
-        <n-button quaternary :loading="refreshing" aria-label="刷新检测结果" title="刷新检测结果" @click="load()"><template #icon><n-icon :component="Refresh" /></template></n-button>
-        <n-button v-if="busy" secondary type="error" @click="controller?.abort()"><template #icon><n-icon :component="PlayerStop" /></template>取消检测</n-button>
-        <n-button v-else type="primary" :disabled="!provider?.enabled || remoteRunning || (!selected.length && !filteredRows.length) || selected.length > 50" @click="test(selected.length ? selected : filteredRows.slice(0, 50).map(r => r.id))"><template #icon><n-icon :component="PlayerPlay" /></template>{{ batchLabel }}</n-button>
-      </div>
-    </div>
-    <div class="table-surface model-test-table">
-      <div class="model-test-summary">
-        <div class="model-test-counts"><span>模型 <b>{{ rows.length }}</b></span><span class="test-success">可用 <b>{{ summary.success }}</b></span><span class="test-error">失败 <b>{{ summary.failed }}</b></span><span>未检测 <b>{{ summary.untested }}</b></span><span v-if="selected.length">已选 <b>{{ selected.length }}</b></span></div>
-        <span v-if="busy" class="test-run-state" role="status">检测中 {{ finishedCount }} / {{ targets.length }}</span>
-        <span v-else-if="remoteRunning" class="test-run-state" role="status">已有检测进行中</span>
-        <span v-else class="model-test-note">检测消耗上游额度</span>
-      </div>
-      <n-progress v-if="busy" type="line" :percentage="progress" :show-indicator="false" :height="3" :border-radius="0" :processing="true" />
+    <DataWorkspace aria-label="模型检测">
+      <template #toolbar>
+        <div class="content-toolbar model-test-toolbar">
+          <div class="toolbar-controls model-test-filters">
+            <n-select v-model:value="providerId" :disabled="busy" filterable class="test-provider-select" :options="providers.map(p => ({ label: p.name, value: p.id }))" placeholder="选择渠道" aria-label="检测渠道" />
+            <n-input v-model:value="search" clearable class="search-input" placeholder="搜索模型 ID 或上游名称" :input-props="{ autocomplete: 'off', 'aria-label': '搜索检测模型' }"><template #prefix><n-icon :component="Search" /></template></n-input>
+            <n-select v-model:value="status" class="compact-select" :options="statusOptions" aria-label="模型检测状态" />
+          </div>
+          <div class="model-test-actions">
+            <n-button quaternary :loading="refreshing" aria-label="刷新检测结果" title="刷新检测结果" @click="load()"><template #icon><n-icon :component="Refresh" /></template></n-button>
+            <n-button v-if="busy" secondary type="error" @click="controller?.abort()"><template #icon><n-icon :component="PlayerStop" /></template>取消检测</n-button>
+            <n-button v-else type="primary" :disabled="!provider?.enabled || remoteRunning || (!selected.length && !filteredRows.length) || selected.length > 50" title="检测消耗上游额度" @click="test(selected.length ? selected : filteredRows.slice(0, 50).map(r => r.id))"><template #icon><n-icon :component="PlayerPlay" /></template>{{ batchLabel }}</n-button>
+          </div>
+        </div>
+        <div class="model-test-summary">
+          <div class="model-test-counts">
+            <span>模型 <b>{{ rows.length }}</b></span><span>可用 <b>{{ summary.success }}</b></span><span>失败 <b>{{ summary.failed }}</b></span><span>待检测 <b>{{ summary.untested }}</b></span>
+            <span v-if="filteredRows.length !== rows.length">已筛选 <b>{{ filteredRows.length }}</b></span><span v-if="selected.length">已选 <b>{{ selected.length }}</b></span>
+          </div>
+          <span v-if="busy" class="test-run-state" role="status">检测中 {{ finishedCount }} / {{ targets.length }}</span>
+          <span v-else-if="remoteRunning" class="test-run-state" role="status">已有检测进行中</span>
+        </div>
+        <n-progress v-if="busy" type="line" :percentage="progress" :show-indicator="false" :height="3" :border-radius="0" :processing="true" />
+      </template>
       <n-data-table :columns="columns" :data="filteredRows" :row-key="(r: Row) => r.id" :checked-row-keys="selected" :scroll-x="1225" :bordered="false" size="small" :pagination="filteredRows.length > 15 ? { pageSize: 15 } : false" @update:checked-row-keys="selected = $event as string[]" />
-    </div>
+    </DataWorkspace>
   </div>
 </template>
 
 <style scoped>
-.model-test-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; }
-.model-test-filters { display: grid; flex: 1; grid-template-columns: minmax(140px, 190px) minmax(140px, 230px) 120px; gap: 8px; min-width: 0; }
-.model-test-actions { display: flex; flex-shrink: 0; gap: 6px; margin-left: auto; }
-.model-test-table { overflow: hidden; }
-.model-test-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 11px 14px; border-bottom: 1px solid var(--border-subtle); background: #fafbfc; font-size: 12px; color: var(--muted); }
+.model-tests-page { display: grid; gap: 16px; }
+.model-test-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 1; min-width: 0; }
+.test-provider-select { width: 200px; }
+.model-test-actions { display: flex; flex-shrink: 0; gap: 8px; margin-left: auto; }
+.model-test-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 12px 16px; border-top: 1px solid var(--border-subtle); background: var(--surface-alt); font-size: 12px; color: var(--muted); }
 .model-test-counts { display: flex; flex-wrap: wrap; gap: 8px 18px; }
-.model-test-counts b { margin-left: 4px; color: #0f172a; font-weight: 600; font-variant-numeric: tabular-nums; }
-.model-test-counts .test-success b { color: var(--accent); }
-.model-test-counts .test-error b { color: #dc2626; }
-.model-test-note, .test-run-state { margin-left: auto; }
+.model-test-counts b { margin-left: 4px; color: var(--text-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+.test-run-state { margin-left: auto; }
 .test-run-state { color: var(--accent); font-variant-numeric: tabular-nums; }
 @media (max-width: 1100px) {
   .model-test-toolbar { align-items: stretch; flex-wrap: wrap; gap: 10px; }
-  .model-test-filters { flex: 1 1 100%; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 120px; }
+  .model-test-filters { flex: 1 1 100%; }
 }
 @media (max-width: 650px) {
-  .model-test-toolbar { padding: 10px; margin-bottom: 10px; }
-  .model-test-filters { grid-template-columns: minmax(0, 1fr) 112px; }
-  .model-test-filters > :deep(.n-input) { grid-row: 2; grid-column: 1 / -1; }
+  .test-provider-select { width: calc(55% - 4px); }
+  .model-test-filters > .compact-select { width: calc(45% - 4px); }
+  .model-test-filters > .search-input { width: 100%; }
   .model-test-actions { width: 100%; justify-content: flex-end; }
   .model-test-summary { padding: 10px 12px; gap: 8px; }
   .model-test-counts { gap: 6px 12px; }
-  .model-test-note, .test-run-state { margin-left: 0; }
+  .test-run-state { margin-left: 0; }
 }
 </style>

@@ -1,7 +1,7 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { NButton, NIcon, NInput, NSelect, NSwitch, NTabs, NTab, NTable, NCollapse, NCollapseItem, NTag, useMessage } from 'naive-ui'
-import { Copy, ArrowRight, Key, PlugConnected, Check } from '@vicons/tabler'
+import { Copy, ArrowRight, Key, PlugConnected } from '@vicons/tabler'
 import type { Provider } from '@/types'
 import { copy } from '@/utils/clipboard'
 import { createExample, type ExampleLanguage } from '@/utils/code-examples'
@@ -70,28 +70,29 @@ function jump(id: string) {
   <div class="docs-layout">
     <nav class="docs-nav" aria-label="文档目录"><button v-for="section in sections" :key="section.id" :class="{ selected: activeSection === section.id }" @click="jump(section.id)">{{ section.label }}</button></nav>
     <div class="docs-content">
-      <section id="docs-connect" class="doc-section">
-        <div class="doc-section-bar"><h2>客户端配置</h2><n-tag size="small" :bordered="false">OpenAI 兼容</n-tag></div>
-        <div class="setup-actions">
-          <button @click="emit('navigate', 'providers')"><n-icon :component="PlugConnected" /><span>配置并启用渠道</span><n-icon :component="ArrowRight" /></button>
-          <button :disabled="!providers.length" @click="emit('create-key')"><n-icon :component="Key" /><span>生成并保存密钥</span><n-icon :component="ArrowRight" /></button>
-        </div>
-        <div class="doc-config-grid">
-          <label>服务地址<n-input v-model:value="serviceOrigin" :status="addressError ? 'error' : undefined" placeholder="http://服务器IP:8790" :input-props="{ autocomplete: 'off', 'aria-label': '文档服务地址' }" @blur="validateAddress" /></label>
-          <label>接入渠道<n-select v-model:value="selected" :options="channelOptions" aria-label="文档接入渠道" /></label>
-          <label class="span-2">Base URL<div class="copy-field"><code>{{ baseUrl }}</code><n-button quaternary size="small" :disabled="addressError" aria-label="复制文档 Base URL" @click="copyText(baseUrl)"><template #icon><n-icon :component="Copy" /></template></n-button></div></label>
-          <label>API Key<div class="copy-field"><code>YOUR_API_KEY</code><n-button text size="small" @click="emit('navigate', 'keys')">前往生成</n-button></div></label>
-          <label>模型 ID<n-select v-model:value="model" :options="models.map(id => ({ label: id, value: id }))" filterable placeholder="先配置模型" aria-label="文档模型 ID" /></label>
-        </div>
-        <p class="doc-note"><n-icon :component="Check" />使用生成的客户端密钥，并授予对应渠道权限。</p>
-      </section>
+      <div class="docs-quickstart">
+        <section id="docs-connect" class="doc-section">
+          <div class="doc-section-bar"><h2>客户端配置</h2><n-tag size="small" :bordered="false">OpenAI 兼容</n-tag></div>
+          <div class="doc-config-grid">
+            <label>服务地址<n-input v-model:value="serviceOrigin" :status="addressError ? 'error' : undefined" placeholder="http://服务器IP:8790" :input-props="{ autocomplete: 'off', 'aria-label': '文档服务地址' }" @blur="validateAddress" /></label>
+            <label>接入渠道<n-select v-model:value="selected" :options="channelOptions" aria-label="文档接入渠道" /></label>
+            <label class="span-2">Base URL<div class="copy-field"><code>{{ baseUrl }}</code><n-button quaternary size="small" :disabled="addressError" aria-label="复制文档 Base URL" @click="copyText(baseUrl)"><template #icon><n-icon :component="Copy" /></template></n-button></div></label>
+            <label>API Key<div class="copy-field"><code>YOUR_API_KEY</code><n-button text size="small" @click="emit('navigate', 'keys')">前往生成</n-button></div></label>
+            <label>模型 ID<n-select v-model:value="model" :options="models.map(id => ({ label: id, value: id }))" filterable placeholder="先配置模型" aria-label="文档模型 ID" /></label>
+          </div>
+          <div class="setup-actions">
+            <button @click="emit('navigate', 'providers')"><n-icon :component="PlugConnected" /><span>配置渠道</span><n-icon :component="ArrowRight" /></button>
+            <button :disabled="!providers.length" @click="emit('create-key')"><n-icon :component="Key" /><span>生成密钥</span><n-icon :component="ArrowRight" /></button>
+          </div>
+        </section>
 
-      <section id="docs-examples" class="doc-section">
-        <div class="doc-section-bar"><h2>调用示例</h2><label class="inline-switch"><span>流式响应</span><n-switch v-model:value="stream" size="small" aria-label="文档流式响应" /></label></div>
-        <n-tabs v-model:value="language" type="line" size="small" :animated="false" class="example-tabs"><n-tab v-for="item in codeLanguages" :key="item.id" :name="item.id">{{ item.label }}</n-tab></n-tabs>
-        <CodeExample :code="example" :label="languageLabel" />
-        <p class="doc-note">将 YOUR_API_KEY 替换为生成的密钥。示例使用当前选择的地址和模型。</p>
-      </section>
+        <section id="docs-examples" class="doc-section">
+          <div class="doc-section-bar"><h2>调用示例</h2><label class="inline-switch"><span>流式响应</span><n-switch v-model:value="stream" size="small" aria-label="文档流式响应" /></label></div>
+          <n-tabs v-model:value="language" type="line" size="small" :animated="false" class="example-tabs"><n-tab v-for="item in codeLanguages" :key="item.id" :name="item.id">{{ item.label }}</n-tab></n-tabs>
+          <CodeExample :code="example" :label="languageLabel" />
+          <p class="doc-note">将 YOUR_API_KEY 替换为已授权的客户端密钥。</p>
+        </section>
+      </div>
 
       <section id="docs-models" class="doc-section">
         <div class="doc-section-bar"><h2>模型与接口</h2><span class="muted">{{ modelRows.length }} 个映射</span></div>

@@ -67,7 +67,7 @@ function reset() {
 </template>
 
 <style scoped>
-.usage-filter-bar { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; }
+.usage-filter-bar { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 12px 16px; background: var(--surface); }
 .usage-filter-controls { flex: 1; display: flex; gap: 8px; min-width: 0; }
 .usage-filter-controls > :deep(.n-select), .usage-filter-controls > :deep(.n-input), .usage-filter-controls > :deep(.n-input-number) { flex: 1 1 0; width: 0; min-width: 0; }
 .usage-filter-controls > :deep(.filter-time) { flex: 0 1 128px; min-width: 92px; }
@@ -82,6 +82,6 @@ function reset() {
 .filter-bar-small .usage-filter-actions :deep(.filter-action-label) { display: none; }
 .filter-bar-small .usage-filter-actions :deep(.n-button .n-button__icon) { margin-right: 0; margin-left: 0; }
 .filter-bar-small .usage-filter-actions :deep(.n-button) { padding: 0 8px; }
-@media (max-width: 650px) { .usage-filter-bar { padding: 10px; margin-bottom: 10px; } }
+@media (max-width: 650px) { .usage-filter-bar { padding: 10px; } }
 @media (max-width: 370px) { .usage-filter-bar :deep(.n-badge .n-button__icon) { display: none; } }
 </style>

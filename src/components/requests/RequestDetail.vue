@@ -41,8 +41,11 @@ const groups = computed(() => {
 </script>
 
 <template>
-  <n-drawer :show="show" :width="620" @update:show="emit('update:show', $event)"><n-drawer-content title="请求详情" closable>
-    <div v-if="record" class="request-detail-status"><n-tag :type="record.ok ? 'success' : record.errorCode === 'client_disconnected' ? 'warning' : 'error'" size="small" :bordered="false">{{ requestResult(record) }}</n-tag><span v-if="record.finishReason" class="muted">{{ finishReasonLabel(record.finishReason) }}</span><n-button quaternary size="small" @click="copyId"><template #icon><n-icon :component="Copy" /></template>复制请求 ID</n-button></div>
+  <n-drawer :show="show" :width="620" @update:show="emit('update:show', $event)"><n-drawer-content title="请求详情" closable :native-scrollbar="false">
+    <div v-if="record" class="request-detail-summary">
+      <div class="request-detail-status"><n-tag :type="record.ok ? 'success' : record.errorCode === 'client_disconnected' ? 'warning' : 'error'" size="small" :bordered="false">{{ requestResult(record) }}</n-tag><span v-if="record.finishReason" class="muted">{{ finishReasonLabel(record.finishReason) }}</span><n-button quaternary size="small" @click="copyId"><template #icon><n-icon :component="Copy" /></template>复制请求 ID</n-button></div>
+      <code :title="record.id">{{ record.id }}</code>
+    </div>
     <p v-if="record?.errorCode" class="request-error-explanation">{{ errorExplanation(record.errorCode) }}</p>
     <section v-for="group in groups" :key="group.name" class="request-detail-group"><h3>{{ group.name }}</h3><dl class="request-details"><div v-for="[label, value] in group.rows" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl></section>
     <p class="field-note">未提供表示上游未返回该字段；缓存和推理是总量的明细，不重复相加。</p>

@@ -1,22 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { aggregate } from '../server/metrics.js';
 import { providerDefaults, publicProvider } from '../server/store.js';
 
-// 浏览器通过调试管道操作，所有网页请求在内存中响应，不启动服务或监听端口。
+// 浏览器通过调试管道操作，测试写入仅修改内存夹具，不启动服务或监听端口。
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const executable = process.env.UI_BROWSER_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
 ].find(file => fs.existsSync(file));
 assert.ok(executable, '未找到 Chrome 或 Edge，可设置 UI_BROWSER_PATH');
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-console-ui-'));
 const reports = path.join(root, 'reports');
 fs.mkdirSync(reports, { recursive: true });
+const profile = fs.mkdtempSync(path.join(reports, 'browser-profile-'));
 const chrome = spawn(executable, [
   '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
   '--disable-component-update', '--disable-extensions', '--disable-sync', '--metrics-recording-only',
@@ -62,7 +61,8 @@ async function waitFor(expression, description) {
     if (await evaluate(expression)) return;
     await new Promise(resolve => setTimeout(resolve, 100));
   } while (Date.now() < deadline);
-  throw new Error('界面未达到预期：' + description);
+  const messages = await evaluate("Array.from(document.querySelectorAll('.n-message')).map(el => el.textContent)");
+  throw new Error(`界面未达到预期：${description}; messages=${JSON.stringify(messages)}; errors=${JSON.stringify(errors)}`);
 }
 const providers = ['workbuddy', 'openrouter'].map((type, i) => ({
   ...publicProvider(providerDefaults(type)), id: `provider-${i}`, slug: type, enabled: true, apiKeySet: type === 'openrouter', accessTokenSet: type === 'workbuddy', userId: type === 'workbuddy' ? 'demo-user' : '',
@@ -80,6 +80,7 @@ const records = Array.from({ length: 20 }, (_, i) => ({
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 let bootstrapDelay = 0, bootstrapFailure = false, bootstrapRequests = 0, authenticated = true;
 let keyRotationDelay = 0, requestQuery = '', playgroundFailure = false;
+const fixtureId = 'provider-ui-created';
 const probeRecords = [{ providerId: providers[0].id, model: providers[0].models[0].id, ts: Date.now(), ok: true, status: 200, firstTokenMs: 125, durationMs: 500 }];
 async function fulfill(id, status, body, type = 'application/json') {
   await cdp('Fetch.fulfillRequest', { requestId: id, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: type }], body: Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)).toString('base64') });
@@ -94,6 +95,28 @@ events.set('Fetch.requestPaused', async ({ requestId, request }) => {
     if (bootstrapDelay) await new Promise(resolve => setTimeout(resolve, bootstrapDelay));
     if (bootstrapFailure) return fulfill(requestId, 503, { error: { message: '模拟短暂断网' } });
     return fulfill(requestId, 200, { providers, keys, types: ['workbuddy', 'openrouter'].map(type => ({ type, label: providerDefaults(type).name, capabilities: { discover: type === 'openrouter', refresh: type === 'workbuddy' }, defaults: publicProvider(providerDefaults(type)) })) });
+  }
+  if (url.pathname === '/api/providers' && request.method === 'POST') {
+    const body = JSON.parse(request.postData);
+    if (body.type !== 'openrouter' || body.name !== 'UI 新增渠道') return fulfill(requestId, 422, { error: { message: '新增表单提交内容不匹配：' + body.type + ' / ' + body.name } });
+    const created = { ...publicProvider(providerDefaults(body.type)), name: body.name, id: fixtureId, slug: 'ui-created', enabled: false };
+    providers.push(created);
+    return fulfill(requestId, 201, created);
+  }
+  if (url.pathname === '/api/providers/' + fixtureId) {
+    const index = providers.findIndex(provider => provider.id === fixtureId);
+    assert.ok(index >= 0, '夹具渠道存在');
+    if (request.method === 'PATCH') {
+      const { name, enabled } = JSON.parse(request.postData);
+      if (name !== undefined) providers[index].name = name;
+      if (enabled !== undefined) providers[index].enabled = enabled;
+      return fulfill(requestId, 200, providers[index]);
+    }
+    if (request.method === 'DELETE') {
+      assert.equal(providers[index].enabled, false, '只允许删除停用渠道');
+      providers.splice(index, 1);
+      return fulfill(requestId, 200, { ok: true });
+    }
   }
   if (url.pathname === '/api/stats') return fulfill(requestId, 200, aggregate(records));
   if (url.pathname === '/api/requests') { requestQuery = url.search; return fulfill(requestId, 200, { total: records.length, records }); }
@@ -118,7 +141,10 @@ events.set('Runtime.consoleAPICalled', ({ type, args }) => { if (type === 'error
 events.set('Log.entryAdded', ({ entry }) => { if (entry.text.includes('autocomplete') || entry.text.includes('Password field')) errors.push(entry.text); });
 
 async function navigate(page) {
+  await evaluate(`if (document.querySelector('.mobile-menu').offsetWidth) document.querySelector('.mobile-menu').click()`);
+  await waitFor(`document.querySelector('.nav-item[aria-label=${JSON.stringify(page)}]')?.offsetWidth > 0`, '导航可见');
   await evaluate(`document.querySelector('.nav-item[aria-label=${JSON.stringify(page)}]').click()`);
+  await waitFor(`document.querySelector('.nav-item[aria-label=${JSON.stringify(page)}]').getAttribute('aria-current') === 'page' && !document.querySelector('.sidebar-open')`, '路由高亮');
 }
 async function screenshot(name) {
   await new Promise(resolve => setTimeout(resolve, 250));
@@ -233,7 +259,14 @@ try {
     const after = await evaluate("document.querySelector('.n-data-table-tbody tr td:last-child').getBoundingClientRect().right");
     assert.ok(Math.abs(after - before.right) < 2, label + ' 横向滚动时操作列不移动');
   }
-  await fixedActions('手机渠道');
+  assert.equal(await evaluate("document.querySelectorAll('.channel-list .channel-record').length"), 2, '手机渠道使用分字段列表');
+  for (const field of ['状态', '健康状态', '代理入口', '模型数', '优先级', '重置日期', '操作']) {
+    assert.ok(await evaluate(`Array.from(document.querySelectorAll('.channel-record dt')).some(dt => dt.textContent === ${JSON.stringify(field)})`), '手机渠道保留 ' + field);
+  }
+  await evaluate("document.querySelector('.channel-record [aria-label=编辑]').click()");
+  await waitFor("!!document.querySelector('.n-drawer')", '手机可编辑渠道');
+  await noOverflow('手机渠道抽屉');
+  await evaluate("document.querySelector('.n-drawer .n-base-close').click()");
   await navigate('API Keys');
   await waitFor("document.body.textContent.includes('桌面客户端')", '手机密钥');
   await fixedActions('手机密钥');
@@ -248,6 +281,12 @@ try {
   await waitFor("document.querySelectorAll('.provider-name').length===2", '返回渠道');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
   await noOverflow('320px 渠道');
+  await evaluate("document.querySelector('.mobile-menu').click()");
+  await waitFor("document.querySelector('.sidebar-open') && document.activeElement.classList.contains('rail-close')", '手机菜单打开并聚焦关闭按钮');
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+  await waitFor("!document.querySelector('.sidebar-open') && document.activeElement.classList.contains('mobile-menu')", 'Escape 关闭菜单并返回焦点');
+  await evaluate("document.activeElement.blur(); document.querySelectorAll('.n-message .n-base-close').forEach(button=>button.click())");
   await screenshot('ui-providers-small');
   await evaluate("document.querySelectorAll('.n-message .n-base-close').forEach(button=>button.click())");
   await waitFor("!document.querySelector('.n-message')", '已有 Message 提示消失');
@@ -283,8 +322,52 @@ try {
   await evaluate("Array.from(document.querySelectorAll('.n-base-select-option')).find(option=>option.textContent.trim()==='停用').click()");
   await waitFor("document.querySelectorAll('.provider-name').length===0", '渠道停用筛选');
   await evaluate("document.querySelector('[aria-label=筛选渠道状态] .n-base-selection').click()");
-  await waitFor("Array.from(document.querySelectorAll('.n-base-select-option')).some(option=>option.textContent.trim()==='全部')", '全部渠道状态');
-  await evaluate("Array.from(document.querySelectorAll('.n-base-select-option')).find(option=>option.textContent.trim()==='全部').click()");
+  await waitFor("Array.from(document.querySelectorAll('.n-base-select-option')).some(option=>option.textContent.trim()==='全部状态')", '全部渠道状态');
+  await evaluate("Array.from(document.querySelectorAll('.n-base-select-option')).find(option=>option.textContent.trim()==='全部状态').click()");
+  async function selectOption(label, option) {
+    await waitFor("!Array.from(document.querySelectorAll('.n-base-select-option')).some(el => el.offsetWidth)", '前一个下拉已关闭');
+    await evaluate(`document.querySelector('[aria-label="${label}"] .n-base-selection').click()`);
+    const find = `Array.from(document.querySelectorAll('.n-base-select-option')).find(el => el.textContent.trim() === ${JSON.stringify(option)} && el.offsetWidth)`;
+    await waitFor(`!!${find}`, option + ' 选项');
+    await evaluate(`${find}.click()`);
+  }
+  async function press(selector, label) {
+    await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el => el.textContent.trim() === ${JSON.stringify(label)}).click()`);
+  }
+  async function fill(selector, value) {
+    await evaluate(`(() => { const input = document.querySelector(${JSON.stringify(selector)}); input.value = ${JSON.stringify(value)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  }
+  await selectOption('筛选渠道类型', 'OpenRouter');
+  await waitFor("document.querySelectorAll('.provider-name').length === 1 && document.querySelector('.provider-name').textContent === 'OpenRouter'", '渠道类型筛选');
+  await press('.provider-toolbar button', '添加渠道');
+  await waitFor("!!document.querySelector('.n-drawer [aria-label=渠道名称]')", '新增渠道表单');
+  await selectOption('渠道类型', 'OpenRouter');
+  await waitFor("document.querySelector('.n-drawer [aria-label=渠道类型]').textContent.includes('OpenRouter')", '新增渠道类型已切换');
+  await fill('.n-drawer [aria-label=渠道名称]', 'UI 新增渠道');
+  await press('.n-drawer button', '保存');
+  const row = "Array.from(document.querySelectorAll('.n-data-table-tbody tr')).find(row => row.textContent.includes('ui-created'))";
+  await waitFor(`${row}?.textContent.includes('UI 新增渠道')`, '新增后列表刷新');
+  await evaluate(`${row}.querySelector('[aria-label=编辑]').click()`);
+  await waitFor("document.querySelector('.n-drawer [aria-label=渠道名称]')?.value === 'UI 新增渠道'", '编辑加载已保存的值');
+  await fill('.n-drawer [aria-label=渠道名称]', 'UI 编辑渠道');
+  await press('.n-drawer button', '保存');
+  await waitFor(`${row}?.textContent.includes('UI 编辑渠道')`, '编辑后列表刷新');
+  await evaluate(`${row}.querySelector('.n-switch').click()`);
+  await waitFor(`${row}?.querySelector('.n-switch')?.getAttribute('aria-checked') === 'true'`, '渠道启用');
+  assert.ok(await evaluate(`${row}.querySelector('[aria-label=删除]').disabled`), '启用渠道不能删除');
+  await evaluate(`${row}.querySelector('.n-switch').click()`);
+  await waitFor(`${row}?.querySelector('.n-switch')?.getAttribute('aria-checked') === 'false'`, '渠道停用');
+  await evaluate(`${row}.querySelector('[aria-label=删除]').click()`);
+  await waitFor("document.querySelector('.n-popconfirm')?.textContent.includes('UI 编辑渠道')", '删除确认显示渠道名称');
+  await press('.n-popconfirm button', '取消');
+  await waitFor("!document.querySelector('.n-popconfirm')", '取消删除关闭确认框');
+  assert.ok(await evaluate(`!!${row}`), '取消删除保留渠道');
+  await evaluate(`${row}.querySelector('[aria-label=删除]').click()`);
+  await waitFor("!!document.querySelector('.n-popconfirm')", '重新打开删除确认');
+  await press('.n-popconfirm button', '删除');
+  await waitFor(`!${row}`, '渠道删除后列表刷新');
+  await evaluate("document.querySelectorAll('.n-message .n-base-close').forEach(button=>button.click())");
+  console.log('渠道搜索、条件筛选、新增、编辑、启停和删除检查通过');
   await navigate('API Keys');
   await waitFor("document.body.textContent.includes('桌面客户端')", '轮换密钥入口');
   await evaluate("Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim()==='编辑').click()");
@@ -337,6 +420,31 @@ try {
   await evaluate("Array.from(document.querySelectorAll('.more-filter-actions button')).find(button=>button.textContent.trim()==='重置筛选').click()");
   await evaluate("Array.from(document.querySelectorAll('.more-filter-actions button')).find(button=>button.textContent.trim()==='完成').click()");
   console.log('新增页面、渠道下拉、密钥轮换、流式调试和窄屏筛选检查通过');
+  const routes = [
+    ['渠道', '.providers-page', 'providers'], ['API Keys', '[aria-label="密钥列表"]', 'keys'],
+    ['用量统计', '.usage-page', 'usage'], ['请求记录', '[aria-label="请求记录"].data-workspace', 'requests'],
+    ['模型检测', '.model-test-summary', 'probes'], ['在线调试', '.playground-workbench', 'playground'],
+    ['设置', '.settings-navigation', 'settings'], ['使用文档', '.docs-layout', 'docs'],
+  ];
+  for (const width of [320, 390, 1024, 1280, 1440]) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: 1, mobile: width < 640 });
+    for (const [name, selector, route] of routes) {
+      await navigate(name);
+      await waitFor(`!!document.querySelector(${JSON.stringify(selector)}) && location.hash === '#${route}'`, `${width}px ${name} mounted`);
+      await noOverflow(`${width}px ${name}`);
+      assert.equal(await evaluate("document.querySelector('.connection-bar').offsetHeight"), 56, '顶栏高度稳定');
+      if (width === 1024 && route === 'providers') await fixedActions('1024px 渠道');
+    }
+  }
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
+  await navigate('设置');
+  await press('.settings-navigation .n-tabs-tab', '导入恢复');
+  await waitFor("document.querySelector('.settings-import-form').offsetWidth > 0", '导入恢复标签');
+  await noOverflow('320px 导入恢复设置');
+  await press('.settings-navigation .n-tabs-tab', '账号');
+  await waitFor("document.querySelector('.settings-account-form').offsetWidth > 0", '账号标签');
+  await noOverflow('320px 账号设置');
+  console.log('8 个路由通过 320 / 390 / 1024 / 1280 / 1440px 布局和顶栏检查');
   authenticated = false;
   await cdp('Page.reload', { ignoreCache: true });
   await waitFor("!!document.querySelector('.login-form')", '登录页面');
@@ -354,6 +462,8 @@ try {
   await cdp('Browser.close', {}, undefined).catch(() => {});
   if (chrome.exitCode === null) chrome.kill();
   for (const item of pending.values()) clearTimeout(item.timeout);
+  const relativeProfile = path.relative(reports, fs.realpathSync(profile));
+  assert.ok(/^browser-profile-[a-zA-Z0-9]+$/.test(relativeProfile), '仅清理 reports 内的浏览器测试目录');
   for (let i = 0; i < 10; i++) {
     try { fs.rmSync(profile, { recursive: true, force: true }); break; }
     catch { await new Promise(resolve => setTimeout(resolve, 100)); }

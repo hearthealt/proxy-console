@@ -33,13 +33,15 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
   <Console v-else-if="authenticated" @logout="authenticated = false" />
   <main v-else class="login-screen">
     <n-form class="login-form" :show-feedback="false" :model="{ password }" autocomplete="on" @submit.prevent="login">
-      <div class="brand"><img class="brand-mark" :src="brandMark" alt="" width="30" height="30" /><span>模型驿站</span></div>
-      <input class="visually-hidden" type="text" name="username" autocomplete="username" value="admin" readonly tabindex="-1" aria-label="管理员账号" />
-      <n-form-item label="管理密码">
-        <n-input v-model:value="password" type="password" show-password-on="click" :placeholder="initialized ? '输入密码' : '至少 10 位'" :input-props="{ name: 'password', autocomplete: initialized ? 'current-password' : 'new-password', 'aria-label': '管理密码' }" @keydown.enter.prevent="login" />
-      </n-form-item>
-      <n-button block type="primary" attr-type="submit" :loading="busy" :disabled="!password || (!initialized && !canSetup)">{{ initialized ? '登录' : '设置密码' }}</n-button>
-      <n-button v-if="connectionFailed" text @click="loadSession">重新连接</n-button>
+      <div class="login-mast"><h1 class="brand"><img class="brand-mark" :src="brandMark" alt="" width="32" height="32" /><span>模型驿站</span></h1></div>
+      <div class="login-fields">
+        <input class="visually-hidden" type="text" name="username" autocomplete="username" value="admin" readonly tabindex="-1" aria-label="管理员账号" />
+        <n-form-item label="管理密码">
+          <n-input v-model:value="password" type="password" show-password-on="click" :placeholder="initialized ? '输入管理密码' : '请设置至少 10 位管理密码'" :input-props="{ name: 'password', autocomplete: initialized ? 'current-password' : 'new-password', 'aria-label': '管理密码' }" @keydown.enter.prevent="login" />
+        </n-form-item>
+        <n-button block type="primary" attr-type="submit" :loading="busy" :disabled="!password || (!initialized && !canSetup)">{{ initialized ? '登录' : '设置密码' }}</n-button>
+        <n-button v-if="connectionFailed" text @click="loadSession">重新连接</n-button>
+      </div>
     </n-form>
   </main>
 </template>

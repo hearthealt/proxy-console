@@ -61,9 +61,9 @@ onMounted(load)
 <template>
   <div class="settings-page">
     <n-tabs v-model:value="tab" type="line" :animated="false" class="settings-navigation"><n-tab name="backups">备份</n-tab><n-tab name="restore">导入恢复</n-tab><n-tab name="account">账号</n-tab></n-tabs>
-    <div v-show="tab === 'backups'" class="settings-layout">
-      <div class="settings-form-surface">
-        <n-form autocomplete="off" :show-feedback="false" label-placement="top" class="settings-form-block" @submit.prevent="saveSettings">
+    <div v-show="tab === 'backups'" class="settings-layout backups-layout">
+      <div class="settings-backup-actions">
+        <n-form autocomplete="off" :show-feedback="false" label-placement="top" class="settings-form-surface settings-form-block" @submit.prevent="saveSettings">
           <input class="visually-hidden" type="text" name="backup-username" autocomplete="username" value="backup" readonly tabindex="-1" />
           <div class="setting-switch-row"><span>自动备份</span><n-switch v-model:value="settings.autoBackup" :disabled="busy || loading" aria-label="自动备份" /></div>
           <div class="settings-two-fields">
@@ -71,9 +71,9 @@ onMounted(load)
             <n-form-item label="保留份数"><n-input-number v-model:value="settings.retention" :disabled="busy || loading" :min="1" :max="30" :input-props="{ autocomplete: 'off' }" /></n-form-item>
           </div>
           <n-form-item label="自动备份密码"><n-input v-model:value="autoPassword" :disabled="busy || loading" type="password" show-password-on="click" :placeholder="settings.passwordSet ? '已设置，留空保留' : '至少 10 位'" :input-props="{ autocomplete: 'new-password' }" /></n-form-item>
-          <div class="settings-form-actions"><span v-if="settings.passwordSet" class="settings-inline-status"><n-icon :component="Check" />密码已设置</span><n-button type="primary" attr-type="submit" :loading="pendingAction === 'save'" :disabled="busy || loading">保存</n-button></div>
+          <div class="settings-form-actions"><span v-if="settings.passwordSet" class="settings-inline-status"><n-icon :component="Check" />密码已设置</span><n-button type="primary" attr-type="submit" :loading="pendingAction === 'save'" :disabled="busy || loading">保存备份设置</n-button></div>
         </n-form>
-        <n-form autocomplete="off" :show-feedback="false" label-placement="top" class="settings-form-block settings-form-separated" @submit.prevent="exportBackup">
+        <n-form autocomplete="off" :show-feedback="false" label-placement="top" class="settings-form-surface settings-form-block settings-export-form" @submit.prevent="exportBackup">
           <input class="visually-hidden" type="text" name="export-username" autocomplete="username" value="backup" readonly tabindex="-1" />
           <n-form-item label="导出密码"><n-input v-model:value="exportPassword" :disabled="busy" type="password" show-password-on="click" placeholder="至少 10 位" :input-props="{ autocomplete: 'new-password' }" /></n-form-item>
           <p class="settings-note">含凭据和配额，不含请求历史与管理密码。</p>
@@ -91,23 +91,23 @@ onMounted(load)
         <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="readFile" />
         <button type="button" class="backup-file-picker" :class="{ 'has-file': fileName }" :disabled="busy" @click="fileInput?.click()"><n-icon :component="fileName ? FileImport : Upload" :size="24" /><span class="backup-file-name">{{ fileName || '选择备份文件' }}</span><span class="backup-file-size">{{ fileName ? `${number(Math.ceil(fileSize / 1024))} KB` : 'JSON · 最大 16 MB' }}</span></button>
         <n-button v-if="fileName" quaternary size="small" :disabled="busy" class="clear-import" @click="clearImport"><template #icon><n-icon :component="X" /></template>移除文件</n-button>
-        <n-form-item label="备份密码"><n-input v-model:value="importPassword" :disabled="busy" type="password" show-password-on="click" :input-props="{ autocomplete: 'new-password' }" /></n-form-item>
-        <div class="settings-form-actions"><n-button block type="primary" attr-type="submit" :loading="pendingAction === 'preview'" :disabled="busy || !envelope || importPassword.length < 10">预览备份</n-button></div>
-      </n-form>
-      <div class="table-surface settings-preview-surface">
-        <template v-if="preview">
-          <div class="settings-table-toolbar"><div class="preview-counts"><span>{{ preview.providers.length }} 个渠道</span><span>{{ previewModels }} 个模型</span><span>{{ preview.keys }} 个密钥</span></div><n-tag size="small" :bordered="false" type="success">已解密</n-tag></div>
-          <n-data-table :columns="previewColumns" :data="preview.providers" :bordered="false" size="small" :scroll-x="440" :pagination="preview.providers.length > 10 ? { pageSize: 10 } : false" />
-          <div class="settings-restore-footer"><n-checkbox v-model:checked="confirmed" :disabled="busy">替换现有渠道与密钥</n-checkbox><n-popconfirm @positive-click="restore"><template #trigger><n-button type="error" :loading="pendingAction === 'restore'" :disabled="!confirmed || busy">恢复配置</n-button></template>恢复前自动创建加密快照，已用额度保留较大值。</n-popconfirm></div>
-        </template>
-        <n-empty v-else size="small" description="选择文件并预览" class="settings-preview-empty"><template #icon><n-icon :component="FileImport" /></template></n-empty>
+          <n-form-item label="备份密码"><n-input v-model:value="importPassword" :disabled="busy" type="password" show-password-on="click" placeholder="输入导出时设置的密码（至少 10 位）" :input-props="{ autocomplete: 'new-password' }" /></n-form-item>
+          <div class="settings-form-actions"><n-button block type="primary" attr-type="submit" :loading="pendingAction === 'preview'" :disabled="busy || !envelope || importPassword.length < 10">预览备份</n-button></div>
+        </n-form>
+        <div class="table-surface settings-preview-surface">
+          <template v-if="preview">
+            <div class="settings-table-toolbar"><div class="preview-counts"><span>{{ preview.providers.length }} 个渠道</span><span>{{ previewModels }} 个模型</span><span>{{ preview.keys }} 个密钥</span></div><n-tag size="small" :bordered="false" type="success">已解密</n-tag></div>
+            <n-data-table :columns="previewColumns" :data="preview.providers" :bordered="false" size="small" :scroll-x="440" :pagination="preview.providers.length > 10 ? { pageSize: 10 } : false" />
+            <div class="settings-restore-footer"><n-checkbox v-model:checked="confirmed" :disabled="busy">替换现有渠道与密钥</n-checkbox><n-popconfirm @positive-click="restore"><template #trigger><n-button type="error" :loading="pendingAction === 'restore'" :disabled="!confirmed || busy">恢复配置</n-button></template>恢复前自动创建加密快照，已用额度保留较大值。</n-popconfirm></div>
+          </template>
+          <n-empty v-else size="small" description="选择文件并预览" class="settings-preview-empty"><template #icon><n-icon :component="FileImport" /></template></n-empty>
+        </div>
       </div>
-    </div>
-    <div v-show="tab === 'account'" class="settings-layout">
-      <n-form autocomplete="on" class="settings-form-surface settings-account-form" :show-feedback="false" label-placement="top" @submit.prevent="changePassword"><input class="visually-hidden" type="text" autocomplete="username" name="username" value="admin" readonly tabindex="-1" />
-        <n-form-item label="当前密码"><n-input v-model:value="currentPassword" :disabled="busy" type="password" show-password-on="click" :input-props="{ autocomplete: 'current-password' }" /></n-form-item>
-        <n-form-item label="新密码"><n-input v-model:value="password" :disabled="busy" type="password" show-password-on="click" placeholder="至少 10 位" :input-props="{ autocomplete: 'new-password' }" /></n-form-item>
-        <n-form-item label="确认新密码"><n-input v-model:value="confirmPassword" :disabled="busy" type="password" :input-props="{ autocomplete: 'new-password' }" /></n-form-item>
+      <div v-show="tab === 'account'" class="settings-layout">
+        <n-form autocomplete="on" class="settings-form-surface settings-account-form" :show-feedback="false" label-placement="top" @submit.prevent="changePassword"><input class="visually-hidden" type="text" autocomplete="username" name="username" value="admin" readonly tabindex="-1" />
+          <n-form-item label="当前密码"><n-input v-model:value="currentPassword" :disabled="busy" type="password" show-password-on="click" placeholder="输入当前管理密码" :input-props="{ autocomplete: 'current-password' }" /></n-form-item>
+          <n-form-item label="新密码"><n-input v-model:value="password" :disabled="busy" type="password" show-password-on="click" placeholder="至少 10 位" :input-props="{ autocomplete: 'new-password' }" /></n-form-item>
+          <n-form-item label="确认新密码"><n-input v-model:value="confirmPassword" :disabled="busy" type="password" placeholder="再次输入新密码" :input-props="{ autocomplete: 'new-password' }" /></n-form-item>
         <div class="settings-form-actions"><n-button block type="primary" :loading="pendingAction === 'password'" :disabled="busy || !currentPassword || password.length < 10 || password !== confirmPassword" attr-type="submit"><template #icon><n-icon :component="Lock" /></template>修改密码</n-button></div>
       </n-form>
       <div class="table-surface settings-table-surface">
@@ -119,44 +119,50 @@ onMounted(load)
 </template>
 
 <style scoped>
-.settings-page { min-width: 0; }
-.settings-navigation { margin: -2px 0 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 0 14px; }
-.settings-layout { display: grid; grid-template-columns: minmax(260px, 310px) minmax(0, 1fr); gap: 14px; align-items: start; }
-.settings-form-surface { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.settings-page { min-width: 0; display: grid; gap: 16px; }
+.settings-navigation {
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 2px 16px;
+}
+.settings-layout { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.settings-form-surface { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
 .settings-form-block, .settings-import-form, .settings-account-form { padding: 16px; }
-.settings-form-separated { border-top: 1px solid var(--border-subtle); background: #fafbfc; }
-.setting-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; color: #0f172a; font-weight: 600; }
-.settings-two-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.setting-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; color: var(--text-strong); font-weight: 600; }
+.settings-two-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .settings-form-surface :deep(.n-input-number) { width: 100%; }
 .settings-form-surface :deep(.n-form-item) { margin-bottom: 14px; }
 .settings-form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 4px; }
 .settings-inline-status { display: flex; align-items: center; gap: 4px; margin-right: auto; color: var(--accent); font-size: 12px; }
 .settings-note { color: var(--muted); font-size: 12px; line-height: 1.7; margin: 0 0 12px; }
-.settings-table-surface, .settings-preview-surface { overflow: hidden; }
-.settings-table-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 14px; border-bottom: 1px solid var(--border-subtle); background: #fafbfc; font-size: 12px; color: var(--muted); }
+.settings-table-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-alt); font-size: 12px; color: var(--muted); }
 .settings-toolbar-actions { display: flex; align-items: center; gap: 6px; }
-.backup-file-picker { display: grid; justify-items: center; gap: 8px; width: 100%; padding: 20px 14px; margin-bottom: 16px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; color: var(--accent); }
-.backup-file-picker:hover { border-color: var(--accent); background: #ecfdf5; }
+.backup-file-picker { display: grid; justify-items: center; gap: 8px; width: 100%; padding: 20px 16px; margin-bottom: 16px; background: var(--surface-alt); border: 1px dashed #cbd5e1; border-radius: 8px; color: var(--accent); transition: border-color .15s ease, background-color .15s ease; }
+.backup-file-picker:hover { border-color: var(--accent); background: var(--accent-soft); }
 .backup-file-picker.has-file { border-style: solid; }
-.backup-file-name { max-width: 100%; overflow-wrap: anywhere; line-height: 1.6; color: #0f172a; }
+.backup-file-name { max-width: 100%; overflow-wrap: anywhere; line-height: 1.6; color: var(--text-strong); }
 .backup-file-size { color: var(--muted); font-size: 11px; }
 .clear-import { margin: -8px 0 12px; }
-.settings-preview-surface { min-height: 300px; }
-.settings-preview-empty { margin: 88px 16px; }
+.settings-preview-surface { min-height: 152px; }
+.settings-preview-empty { margin: 48px 16px; }
 .preview-counts { display: flex; flex-wrap: wrap; gap: 8px 16px; }
-.settings-restore-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); padding: 14px; }
+.settings-restore-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); padding: 14px 16px; }
+.backups-layout { grid-template-columns: minmax(0, 1fr); }
+.settings-backup-actions { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr); gap: 16px; align-items: start; }
+.settings-export-form { display: grid; align-content: start; }
 @media (max-width: 1100px) {
-  .settings-layout { grid-template-columns: minmax(240px, 280px) minmax(0, 1fr); gap: 12px; }
+  .settings-layout:not(.backups-layout) { grid-template-columns: minmax(250px, 300px) minmax(0, 1fr); gap: 12px; }
 }
 @media (max-width: 800px) {
-  .settings-layout { grid-template-columns: minmax(0, 1fr); }
-  .settings-form-block, .settings-import-form, .settings-account-form { padding: 14px; }
-  .settings-form-separated { border-top: 0; border-left: 1px solid var(--border); }
-  .settings-layout > .settings-form-surface:not(.n-form) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .settings-layout:not(.backups-layout) { grid-template-columns: minmax(0, 1fr); }
+  .settings-form-block, .settings-import-form, .settings-account-form { padding: 16px; }
+  .settings-backup-actions { gap: 12px; }
 }
 @media (max-width: 520px) {
-  .settings-layout > .settings-form-surface:not(.n-form) { display: block; }
-  .settings-form-separated { border-left: 0; border-top: 1px solid var(--border); }
+  .settings-page { gap: 12px; }
+  .settings-backup-actions { grid-template-columns: minmax(0, 1fr); }
   .settings-table-toolbar { padding: 10px 12px; }
   .settings-restore-footer { padding: 12px; }
 }

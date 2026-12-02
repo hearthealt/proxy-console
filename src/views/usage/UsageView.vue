@@ -6,6 +6,8 @@ const { stats, loading } = useConsoleStore()
 </script>
 
 <template>
-  <UsageFilters />
-  <UsagePanel :stats="stats" :loading="loading" />
+  <div class="view-stack usage-page">
+    <div class="filter-surface"><UsageFilters /></div>
+    <UsagePanel :stats="stats" :loading="loading" />
+  </div>
 </template>

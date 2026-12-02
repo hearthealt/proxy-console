@@ -1,162 +1,116 @@
 <script setup lang="ts">
-import { computed, h, ref } from 'vue'
-import { NButton, NIcon, NInput, NSelect, NDataTable, NSwitch, NTag, NEmpty, type DataTableColumns } from 'naive-ui'
-import { Plus, Settings, Search, ArrowUpRight, Copy } from '@vicons/tabler'
+import { computed, h, ref, watch } from 'vue'
+import { NButton, NIcon, NInput, NSelect, NDataTable, NSwitch, NTag, NEmpty, NSpin, NPagination, type DataTableColumns } from 'naive-ui'
+import { Plus, Pencil, Search, ArrowUpRight, ArrowsShuffle, Box, Activity, Copy } from '@vicons/tabler'
+import MetricStrip from '@/components/ui/MetricStrip.vue'
+import DataWorkspace from '@/components/ui/DataWorkspace.vue'
 import { updateProvider, deleteProvider, resetProvider } from '@/api/providers'
 import { date, number } from '@/utils/format'
 import { useConsoleStore } from '@/store/console'
 import { preference } from '@/store/preferences'
 import { useTableActions } from '@/composables/useTableActions'
+import { useElementWidth } from '@/composables/useElementWidth'
 import type { Provider } from '@/types'
 
 const emit = defineEmits<{ edit: [Provider | null]; navigate: [string] }>()
 const { data, loading, pending } = useConsoleStore()
 const { run, copyText, actionButton, deleteButton } = useTableActions()
 const search = ref(''), channelState = preference('channelState', 'all'), channelType = preference<string | null>('channelType', null)
-const stateOptions = [{ label: '全部', value: 'all' }, { label: '启用', value: 'enabled' }, { label: '停用', value: 'disabled' }]
-const editProvider = (provider: Provider | null) => emit('edit', provider)
-const navigate = (page: string) => emit('navigate', page)
-const unifiedBaseUrl = window.location.origin + '/v1'
+const stateOptions = [{ label: '全部状态', value: 'all' }, { label: '启用', value: 'enabled' }, { label: '停用', value: 'disabled' }]
+const typeOptions = computed(() => data.value.types.map(t => ({ label: t.label, value: t.type })))
+const layout = ref<HTMLElement | null>(null), width = useElementWidth(layout)
+const compact = computed(() => width.value > 0 && width.value < 680)
+const page = ref(1), pageSize = 12
 
 const enabledCount = computed(() => data.value.providers.filter(p => p.enabled).length)
 const totalModels = computed(() => data.value.providers.reduce((sum, p) => sum + p.models.length, 0))
-const coolingCount = computed(() => data.value.providers.filter(p => p.health?.openUntil && p.health.openUntil > Date.now()).length)
-
+const isCooling = (p: Provider) => Boolean(p.health?.openUntil && p.health.openUntil > Date.now())
+const coolingCount = computed(() => data.value.providers.filter(isCooling).length)
 const filteredProviders = computed(() => data.value.providers.filter(p => (
-  (!search.value || (p.name + ' ' + p.slug).toLowerCase().includes(search.value.toLowerCase())) &&
+  (!search.value.trim() || (p.name + ' ' + p.slug).toLowerCase().includes(search.value.trim().toLowerCase())) &&
   (!channelType.value || p.type === channelType.value) &&
   (channelState.value === 'all' || (channelState.value === 'enabled' ? p.enabled : !p.enabled))
 )))
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredProviders.value.length / pageSize)))
+const visibleProviders = computed(() => filteredProviders.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+watch([search, channelType, channelState], () => { page.value = 1 })
+watch(pageCount, count => { if (page.value > count) page.value = count })
 
-const providerColumns = computed<DataTableColumns<Provider>>(() => [
-  { title: '名称', key: 'name', width: 170, ellipsis: { tooltip: true }, render: p => h('span', { class: 'provider-name' }, p.name) },
-  { title: '类型', key: 'type', width: 120, render: p => h(NTag, { size: 'small', bordered: false, type: p.type === 'workbuddy' ? 'info' : 'success' }, { default: () => p.type === 'workbuddy' ? 'WorkBuddy' : 'OpenRouter' }) },
-  { title: '状态', key: 'enabled', width: 76, render: p => h(NSwitch, { size: 'small', value: p.enabled, loading: pending.value.has(p.id), disabled: pending.value.has(p.id), 'aria-label': `启用 ${p.name}`, onUpdateValue: enabled => run(p.id, () => updateProvider(p.id, { enabled })) }) },
-  { title: '代理入口', key: 'endpoint', minWidth: 210, render: p => h('button', { class: 'endpoint', onClick: () => copyText(window.location.origin + '/p/' + (p.slug || p.id) + '/v1'), title: '复制调用地址' }, '/p/' + (p.slug || p.id) + '/v1') },
-  { title: '模型数', key: 'models', width: 84, render: p => number(p.models.length) },
-  { title: '优先级', key: 'priority', width: 80 },
-  { title: '健康状态', key: 'health', width: 110, render: p => p.health?.openUntil && p.health.openUntil > Date.now() ? h(NButton, { size: 'tiny', quaternary: true, type: 'warning', onClick: () => run(p.id, () => resetProvider(p.id), '冷却已解除') }, { default: () => '冷却中 · 重置' }) : p.health?.failures ? h(NTag, { size: 'small', bordered: false, type: 'warning' }, { default: () => '失败 ' + p.health?.failures }) : h(NTag, { size: 'small', bordered: false, type: 'success' }, { default: () => '正常' }) },
-  { title: '凭据到期', key: 'expiresAt', width: 165, render: p => date(p.expiresAt) },
-  { title: '操作', key: 'actions', width: 124, fixed: 'right', align: 'right', render: p => h('div', { class: 'cell-actions' }, [actionButton('编辑', Settings, () => editProvider(p), pending.value.has(p.id)), deleteButton(p.id, () => deleteProvider(p.id), p.enabled || pending.value.has(p.id))]) },
+function clearFilters() { search.value = ''; channelState.value = 'all'; channelType.value = null }
+const nameCell = ({ row }: { row: Provider }) => h('span', { class: 'provider-name', title: row.name }, row.name)
+const typeCell = ({ row }: { row: Provider }) => h(NTag, { size: 'small', bordered: false, type: row.type === 'workbuddy' ? 'info' : 'default' }, { default: () => typeOptions.value.find(t => t.value === row.type)?.label ?? row.type })
+const stateCell = ({ row }: { row: Provider }) => h('div', { class: 'channel-state' }, [
+  h(NSwitch, { size: 'small', value: row.enabled, loading: pending.value.has(row.id), disabled: pending.value.has(row.id), 'aria-label': `启用 ${row.name}`, onUpdateValue: enabled => run(row.id, () => updateProvider(row.id, { enabled })) }),
+  h('span', { class: row.enabled ? 'state-on' : 'muted' }, row.enabled ? '启用' : '停用'),
 ])
+const endpointCell = ({ row }: { row: Provider }) => {
+  const path = '/p/' + (row.slug || row.id) + '/v1', full = window.location.origin + path
+  return h('button', { class: 'endpoint', title: full, onClick: () => copyText(full), 'aria-label': `复制代理入口 ${full}` }, [h('code', path), h(NIcon, { component: Copy, size: 14 })])
+}
+const healthCell = ({ row }: { row: Provider }) => isCooling(row)
+  ? h(NButton, { size: 'tiny', secondary: true, type: 'warning', disabled: pending.value.has(row.id), onClick: () => run(row.id, () => resetProvider(row.id), '冷却已解除') }, { default: () => '冷却中 · 重置' })
+  : h(NTag, { size: 'small', bordered: false, type: row.health?.failures ? 'warning' : 'success' }, { default: () => row.health?.failures ? `失败 ${row.health.failures}` : '正常' })
+const actionsCell = ({ row }: { row: Provider }) => h('div', { class: 'cell-actions' }, [
+  actionButton('编辑', Pencil, () => emit('edit', row), pending.value.has(row.id)),
+  deleteButton(row.id, () => deleteProvider(row.id), row.enabled || pending.value.has(row.id), row.name, row.enabled ? '请先停用渠道' : undefined),
+])
+const columns: DataTableColumns<Provider> = [
+  { title: '名称', key: 'name', width: 143, ellipsis: { tooltip: true }, render: row => h(nameCell, { row }) },
+  { title: '类型', key: 'type', width: 111, render: row => h(typeCell, { row }) },
+  { title: '状态', key: 'enabled', width: 101, render: row => h(stateCell, { row }) },
+  { title: '代理入口', key: 'endpoint', minWidth: 160, render: row => h(endpointCell, { row }) },
+  { title: '模型数', key: 'models', width: 64, align: 'center', render: row => number(row.models.length) },
+  { title: '优先级', key: 'priority', width: 64, align: 'center' },
+  { title: '健康状态', key: 'health', width: 107, render: row => h(healthCell, { row }) },
+  { title: '重置日期', key: 'expiresAt', width: 150, render: row => date(row.expiresAt) },
+  { title: '操作', key: 'actions', width: 110, fixed: 'right', align: 'right', render: row => h(actionsCell, { row }) },
+]
 </script>
 
 <template>
-  <div class="gateway-overview">
-    <div class="gateway-stat-card">
-      <span>已启用渠道</span>
-      <strong>{{ enabledCount }}<small>/{{ data.providers.length }}</small></strong>
-    </div>
-    <div class="gateway-stat-card">
-      <span>聚合模型总数</span>
-      <strong>{{ number(totalModels) }}</strong>
-    </div>
-    <div class="gateway-stat-card">
-      <span>熔断冷却中</span>
-      <strong :class="{ 'is-warn': coolingCount > 0 }">{{ coolingCount }}</strong>
-    </div>
-    <div class="gateway-stat-card gateway-entry-card">
-      <span>统一路由前缀</span>
-      <button class="gateway-entry-copy" title="复制统一 Base URL" @click="copyText(unifiedBaseUrl)">
-        <code>/v1</code>
-        <n-icon :component="Copy" :size="14" />
-      </button>
-    </div>
-  </div>
-
-  <div class="content-toolbar provider-toolbar">
-    <div class="provider-filters">
-      <n-input v-model:value="search" clearable placeholder="搜索渠道" :input-props="{ autocomplete: 'off', 'aria-label': '搜索渠道' }">
-        <template #prefix><n-icon :component="Search" /></template>
-      </n-input>
-      <n-select v-model:value="channelType" clearable :options="data.types.map(t => ({ label: t.label, value: t.type }))" placeholder="全部类型" aria-label="筛选渠道类型" />
-      <n-select v-model:value="channelState" :options="stateOptions" aria-label="筛选渠道状态" />
-    </div>
-    <n-button type="primary" :disabled="!data.types.length" @click="editProvider(null)">
-      <template #icon><n-icon :component="Plus" /></template>添加渠道
-    </n-button>
-  </div>
-
-  <div class="table-surface">
-    <n-data-table
-      :columns="providerColumns"
-      :data="filteredProviders"
-      :loading="loading"
-      :bordered="false"
-      :scroll-x="1160"
-      size="small"
-      :row-key="(p: Provider) => p.id"
-      :pagination="filteredProviders.length > 12 ? { pageSize: 12 } : false"
-    >
-      <template #empty>
-        <n-empty description="暂无渠道">
-          <template #extra>
-            <n-button size="small" :disabled="!data.types.length" @click="data.providers.length ? (search = '', channelState = 'all', channelType = null) : editProvider(null)">
-              {{ data.providers.length ? '清除筛选' : '添加渠道' }}
-            </n-button>
-          </template>
-        </n-empty>
+  <div ref="layout" class="view-stack providers-page">
+    <MetricStrip label="渠道概览" :items="[
+      { label: '已启用渠道', value: number(enabledCount), total: number(data.providers.length), icon: ArrowsShuffle },
+      { label: '聚合模型总数', value: number(totalModels), icon: Box },
+      { label: '熔断冷却中', value: number(coolingCount), icon: Activity, tone: coolingCount ? 'warning' : undefined },
+    ]" />
+    <DataWorkspace aria-label="渠道列表">
+      <template #toolbar>
+        <div class="content-toolbar provider-toolbar">
+          <div class="toolbar-controls provider-filters">
+            <n-input v-model:value="search" clearable class="search-input" placeholder="名称或标识" :input-props="{ autocomplete: 'off', 'aria-label': '搜索渠道' }"><template #prefix><n-icon :component="Search" /></template></n-input>
+            <n-select v-model:value="channelType" clearable class="compact-select" :options="typeOptions" placeholder="全部类型" aria-label="筛选渠道类型" />
+            <n-select v-model:value="channelState" class="compact-select" :options="stateOptions" aria-label="筛选渠道状态" />
+          </div>
+          <n-button type="primary" :disabled="!data.types.length" @click="emit('edit', null)"><template #icon><n-icon :component="Plus" /></template>添加渠道</n-button>
+        </div>
       </template>
-    </n-data-table>
-    <div class="table-footnote">
-      <span>{{ filteredProviders.length }} 个渠道</span>
-      <span><i class="status-dot" />{{ enabledCount }} 个已启用</span>
-      <button @click="navigate('docs')">查看接入方式<n-icon :component="ArrowUpRight" /></button>
-    </div>
+      <n-data-table v-if="!compact" :columns="columns" :data="visibleProviders" :loading="loading" :bordered="false" :scroll-x="1010" size="small" :row-key="(p: Provider) => p.id">
+        <template #empty><n-empty :description="data.providers.length ? '无匹配渠道' : '暂无渠道'"><template v-if="data.providers.length" #extra><n-button size="small" @click="clearFilters">清除筛选</n-button></template></n-empty></template>
+      </n-data-table>
+      <n-spin v-else :show="loading">
+        <ul v-if="visibleProviders.length" class="channel-list">
+          <li v-for="row in visibleProviders" :key="row.id" class="channel-record">
+            <div class="channel-record-head"><nameCell :row="row" /><typeCell :row="row" /></div>
+            <dl class="channel-record-fields">
+              <div><dt>状态</dt><dd><stateCell :row="row" /></dd></div>
+              <div><dt>健康状态</dt><dd><healthCell :row="row" /></dd></div>
+              <div class="span-2"><dt>代理入口</dt><dd><endpointCell :row="row" /></dd></div>
+              <div><dt>模型数</dt><dd>{{ number(row.models.length) }}</dd></div>
+              <div><dt>优先级</dt><dd>{{ row.priority }}</dd></div>
+              <div><dt>重置日期</dt><dd>{{ date(row.expiresAt) }}</dd></div>
+              <div><dt class="visually-hidden">操作</dt><dd><actionsCell :row="row" /></dd></div>
+            </dl>
+          </li>
+        </ul>
+        <n-empty v-else class="workspace-empty" :description="data.providers.length ? '无匹配渠道' : '暂无渠道'"><template v-if="data.providers.length" #extra><n-button size="small" @click="clearFilters">清除筛选</n-button></template></n-empty>
+      </n-spin>
+      <template #footer>
+        <span>共 {{ number(filteredProviders.length) }} 个渠道</span>
+        <span><i class="status-dot" aria-hidden="true" />{{ number(enabledCount) }} 个已启用</span>
+        <n-pagination v-if="pageCount > 1" v-model:page="page" :page-count="pageCount" :page-slot="compact ? 3 : 5" size="small" />
+        <button type="button" class="footer-link" @click="emit('navigate', 'docs')">接入方式<n-icon :component="ArrowUpRight" /></button>
+      </template>
+    </DataWorkspace>
   </div>
 </template>
-
-<style scoped>
-.gateway-overview {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.gateway-stat-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 12px 15px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.gateway-stat-card > span { font-size: 11px; color: var(--muted); }
-.gateway-stat-card > strong { font-size: 20px; font-weight: 650; color: #0f172a; line-height: 1.25; font-variant-numeric: tabular-nums; }
-.gateway-stat-card > strong small { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 2px; }
-.gateway-stat-card > strong.is-warn { color: #b45309; }
-.gateway-entry-copy {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  background: #f8fafc;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 4px 8px;
-  color: #0f766e;
-  font-size: 12px;
-  max-width: 100%;
-}
-.gateway-entry-copy:hover { background: #ecfdf5; border-color: var(--accent-border); }
-
-.provider-filters { display: grid; grid-template-columns: minmax(160px, 240px) 140px 112px; gap: 8px; min-width: 0; }
-
-@media (max-width: 900px) {
-  .gateway-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 800px) {
-  .provider-toolbar { flex-wrap: wrap; }
-  .provider-filters { flex: 1; grid-template-columns: minmax(140px, 1fr) 120px 100px; }
-}
-@media (max-width: 650px) {
-  .gateway-overview { gap: 8px; }
-  .gateway-stat-card { padding: 10px 12px; }
-  .gateway-stat-card > strong { font-size: 18px; }
-  .provider-filters { flex-basis: 100%; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .provider-filters > :deep(.n-input) { grid-column: 1 / -1; }
-  .provider-toolbar > :deep(.n-button) { margin-left: auto; }
-}
-</style>

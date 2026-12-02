@@ -2,6 +2,7 @@
 import { computed, h, ref } from 'vue'
 import { NButton, NIcon, NDataTable, NTag, NPagination, NPopover, NCheckboxGroup, NCheckbox, NEmpty, useMessage, type DataTableColumns } from 'naive-ui'
 import { ArrowUpRight, AdjustmentsHorizontal, Download } from '@vicons/tabler'
+import DataWorkspace from '@/components/ui/DataWorkspace.vue'
 import UsageFilters from '@/components/usage/UsageFilters.vue'
 import { exportRequests } from '@/api/usage'
 import { date, duration, number, money } from '@/utils/format'
@@ -51,6 +52,23 @@ const recordFieldOptions = recordColumns.map(c => ({ label: String('title' in c 
 </script>
 
 <template>
-  <UsageFilters><template #actions><div class="row-actions"><n-button :loading="exportBusy" aria-label="导出请求记录" title="导出请求记录" @click="exportCsv"><template #icon><n-icon :component="Download" /></template><span class="filter-action-label">导出</span></n-button><n-popover trigger="click" placement="bottom-end"><template #trigger><n-button aria-label="选择表格列" title="显示列"><template #icon><n-icon :component="AdjustmentsHorizontal" /></template><span class="filter-action-label">显示列</span></n-button></template><n-checkbox-group v-model:value="requestFields" :min="1" class="column-options"><n-checkbox v-for="item in recordFieldOptions" :key="item.value" :value="item.value" :label="item.label" /></n-checkbox-group></n-popover></div></template></UsageFilters>
-          <div class="table-surface"><n-data-table :columns="visibleRecordColumns" :data="records" :loading="loading" :bordered="false" :scroll-x="recordScrollWidth" size="small" :row-key="(r: UsageRecord) => r.id"><template #empty><n-empty description="暂无请求记录" /></template></n-data-table><div class="table-pagination"><span>{{ number(total) }} 条</span><n-pagination v-model:page="page" :item-count="total" :page-size="20" :page-slot="5" size="small" /></div></div>
+  <DataWorkspace aria-label="请求记录">
+    <template #toolbar>
+      <UsageFilters>
+        <template #actions>
+          <div class="row-actions">
+            <n-button :loading="exportBusy" aria-label="导出请求记录" title="导出请求记录" @click="exportCsv"><template #icon><n-icon :component="Download" /></template><span class="filter-action-label">导出</span></n-button>
+            <n-popover trigger="click" placement="bottom-end">
+              <template #trigger><n-button aria-label="选择表格列" title="显示列"><template #icon><n-icon :component="AdjustmentsHorizontal" /></template><span class="filter-action-label">显示列</span></n-button></template>
+              <n-checkbox-group v-model:value="requestFields" :min="1" class="column-options"><n-checkbox v-for="item in recordFieldOptions" :key="item.value" :value="item.value" :label="item.label" /></n-checkbox-group>
+            </n-popover>
+          </div>
+        </template>
+      </UsageFilters>
+    </template>
+    <n-data-table :columns="visibleRecordColumns" :data="records" :loading="loading" :bordered="false" :scroll-x="recordScrollWidth" size="small" :row-key="(r: UsageRecord) => r.id">
+      <template #empty><n-empty description="暂无请求记录" /></template>
+    </n-data-table>
+    <template #footer><span>{{ number(total) }} 条</span><n-pagination v-model:page="page" :item-count="total" :page-size="20" :page-slot="5" size="small" /></template>
+  </DataWorkspace>
 </template>
