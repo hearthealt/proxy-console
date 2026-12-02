@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { HttpError, requireThat } from './errors.js';
-import { hashPassword, verifyPassword, verifySetupToken, isLoopback, sessionCookie, sessionId } from './security.js';
+import { hashPassword, verifyPassword, verifySetupToken, isLoopback, sessionCookie, sessionToken } from './security.js';
+import { AdminSessions } from './admin-sessions.js';
 import { providerDefaults, publicProvider } from './store.js';
 import { definitions } from './providers/config.js';
 import { management } from './management.js';
@@ -28,27 +29,18 @@ async function readBody(req, limit = 2 * 1024 * 1024) {
   return json;
 }
 
-export function createApp({ store, metrics, gateway, adapters, dist, setupToken, queryMetrics = (method, params) => metrics[method](params) }) {
-  const sessions = new Map(), failures = new Map();
+export function createApp({ store, metrics, gateway, adapters, dist, setupToken, sessionTtlHours, queryMetrics = (method, params) => metrics[method](params) }) {
+  const sessions = new AdminSessions(store, sessionTtlHours), failures = new Map();
   let verifying = 0, settingUp = false;
   const canSetup = req => Boolean(setupToken && isLoopback(req.socket?.remoteAddress));
-  const session = req => {
-    const id = sessionId(req), item = sessions.get(id);
-    if (item && item.expires > Date.now()) return true;
-    if (id) sessions.delete(id);
-    return false;
-  };
   const login = (req, res) => {
-    for (const [id, item] of sessions) if (item.expires <= Date.now()) sessions.delete(id);
-    requireThat(sessions.size < 1000, '登录会话过多，请稍后重试', 429);
-    const id = randomBytes(32).toString('base64url');
-    sessions.set(id, { expires: Date.now() + 28800000, createdAt: Date.now(), client: (req.socket?.remoteAddress || '').replace(/^::ffff:/, '') });
-    res.setHeader('Set-Cookie', sessionCookie(id, Boolean(req.socket?.encrypted)));
+    const token = sessions.create((req.socket?.remoteAddress || '').replace(/^::ffff:/, ''));
+    res.setHeader('Set-Cookie', sessionCookie(token, sessions.maxAge, Boolean(req.socket?.encrypted)));
   };
   const readAdminBody = async (req, limit) => {
-    const id = sessionId(req), body = await readBody(req, limit);
+    const token = sessionToken(req), body = await readBody(req, limit);
     // 上传配置期间退出或撤销的会话，不能在上传结束后继续修改配置。
-    if (id !== sessionId(req) || !session(req)) throw new HttpError(401, '登录已失效，请重新登录', 'authentication_required');
+    if (token !== sessionToken(req) || !sessions.find(req)) throw new HttpError(401, '登录已失效，请重新登录', 'authentication_required');
     return body;
   };
   const extras = management({ store, metrics, gateway, adapters, sessions, login, readBody: readAdminBody, sendJson });
@@ -113,7 +105,7 @@ export function createApp({ store, metrics, gateway, adapters, dist, setupToken,
         const origin = req.headers.origin;
         requireThat(!origin || new URL(origin).host === req.headers.host, '管理接口不接受跨站请求', 403);
         requireThat(req.headers['sec-fetch-site'] !== 'cross-site', '管理接口不接受跨站请求', 403);
-        if (req.method === 'GET' && pathname === '/api/session') return sendJson(res, 200, { initialized: Boolean(store.state.admin), authenticated: session(req), canSetup: canSetup(req) });
+        if (req.method === 'GET' && pathname === '/api/session') return sendJson(res, 200, { initialized: Boolean(store.state.admin), authenticated: Boolean(sessions.find(req)), canSetup: canSetup(req) });
         if (req.method === 'POST' && (pathname === '/api/setup' || pathname === '/api/login')) {
           const ip = req.socket?.remoteAddress || 'unknown';
           const body = await readBody(req, 4096);
@@ -146,16 +138,17 @@ export function createApp({ store, metrics, gateway, adapters, dist, setupToken,
           login(req, res);
           return sendJson(res, 200, { ok: true });
         }
-        if (!session(req)) throw new HttpError(401, '请先登录', 'authentication_required');
+        const currentSession = sessions.find(req);
+        if (!currentSession) throw new HttpError(401, '请先登录', 'authentication_required');
         if (await extras.handler(req, res, url) !== false) return;
         if (req.method === 'POST' && pathname === '/api/logout') {
-          sessions.delete(sessionId(req));
-          res.setHeader('Set-Cookie', sessionCookie(''));
+          sessions.revoke(currentSession.id);
+          res.setHeader('Set-Cookie', sessionCookie('', 0, Boolean(req.socket?.encrypted)));
           return sendJson(res, 200, { ok: true });
         }
         if (req.method === 'GET' && pathname === '/api/bootstrap') return sendJson(res, 200, {
           providers: store.state.providers.map(p => ({ ...publicProvider(p), health: gateway.channelHealth(p.id) })), keys: store.state.keys.map(k => ({ ...store.publicKey(k), active: gateway.active.get(k.id) || 0 })),
-          types: Object.entries(definitions).map(([type, d]) => ({ type, label: d.label, capabilities: d.capabilities, defaults: publicProvider(providerDefaults(type)) })),
+          types: Object.entries(definitions).map(([type, d]) => ({ type, label: d.label, capabilities: d.capabilities, baseUrlOptions: d.baseUrlOptions, defaults: publicProvider(providerDefaults(type)) })),
         });
         if (req.method === 'POST' && pathname === '/api/providers') return sendJson(res, 201, store.putProvider(await readAdminBody(req)));
         const providerRoute = pathname.match(/^\/api\/providers\/([a-zA-Z0-9-]+)(?:\/(models|refresh|reset))?$/);

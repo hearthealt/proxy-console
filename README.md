@@ -1,6 +1,6 @@
 # 模型驿站
 
-Vue 3 + Naive UI 管理页，支持 WorkBuddy、OpenRouter 渠道、API Key、用量统计和请求记录。
+Vue 3 + Naive UI 管理页，支持 WorkBuddy、OpenRouter、智谱 / Z.ai 渠道、API Key、用量统计和请求记录。
 
 模型检测支持单个或批量测试；在线调试可选择密钥、渠道和模型。设置中提供加密备份、恢复预览、自动备份、密码修改与会话撤销。
 
@@ -26,6 +26,8 @@ npm start
 
 页面和接口共用 `http://127.0.0.1:8790`。首次访问在本机输入服务终端显示的一次性初始化码，并设置管理密码。初始化码不通过接口返回，初始化成功后立即失效；已设置密码的实例继续正常登录。部署反向代理时，建议禁止对外访问 `/api/setup`。监听地址和端口可在 `.env` 中配置，示例见 `.env.example`。
 
+管理员登录默认保留 7 天，重启服务后只要使用同一个数据目录，未过期的会话仍有效。「设置 → 账号」可查看到期时间和撤销会话。在 `.env` 中设置 `ADMIN_SESSION_TTL_HOURS`（1–720 小时），重启后对新登录生效；有效期不会随操作延长。升级后原先只存在内存中的登录状态需要重新登录一次。
+
 日常启动只需 `npm start`。修改后端代码后需自行重启服务。`npm run build` 会清空目标目录，适用于本地或停机环境；运行中的服务请用 `npm run deploy:frontend` 更新前端。发布脚本先在独立目录构建，再切换 `dist/index.html`，已打开页面仍可加载旧资源。新发布流程会在后续发布时清理已退役满 7 天的版本；切换到新流程前的 `dist/assets` 不会自动删除。
 
 ## 客户端地址
@@ -35,6 +37,7 @@ npm start
 | 统一入口 | `http://127.0.0.1:8790/v1` |
 | WorkBuddy | `http://127.0.0.1:8790/p/workbuddy/v1` |
 | OpenRouter | `http://127.0.0.1:8790/p/openrouter/v1` |
+| 智谱 / Z.ai | `http://127.0.0.1:8790/p/zai/v1` |
 
 渠道的「地址标识」可编辑。同类型新增渠道自动使用 `workbuddy-2`、`openrouter-2` 等标识；以页面复制的地址为准。旧 UUID 地址继续兼容，内部 ID 不变。
 
@@ -42,6 +45,12 @@ npm start
 
 请求接口为 `POST /v1/chat/completions`，模型接口为 `GET /v1/models`；渠道地址后追加相同的接口路径。统一入口遇到相同模型时按优先级选择渠道，数值越小越优先。
 
+
+## 智谱 / Z.ai 渠道
+
+在「渠道管理 → 添加渠道」选择「智谱 / Z.ai」，按 API Key 来源选择国内智谱或国际 Z.ai 的开放平台 / Coding Plan，填写上游 Key。先保存 API Key，再编辑渠道，在「模型」中点击「获取模型」。此操作只向所选上游请求 `GET /models`；如果上游返回列表，可勾选添加，不覆盖已有映射。国内 Coding Plan 仅显示上游目录中同时列于[官方套餐模型说明](https://docs.bigmodel.cn/cn/coding-plan/overview)的模型，不把通用目录的其他模型当成套餐权益。若入口不支持查询，可在「模型」中手动填写（参见[智谱模型概览](https://docs.bigmodel.cn/cn/guide/start/model-overview)）。保存并启用后，可在「模型检测」中验证账号是否可用；客户端仍需使用后台签发且已授权该渠道的代理 Key。
+
+Coding Plan 仅在套餐允许该用途时使用；此渠道不读取 ZCode 登录状态或 `.zcode` 目录。
 
 ## Codex 和 Claude Code
 
@@ -93,6 +102,7 @@ Claude Code 请求被 WorkBuddy 以 HTTP 400 拒绝且尚未开始输出时，�
 
 - `server/providers/workbuddy/`：WorkBuddy 配置、请求头、Token 续期和转发。
 - `server/providers/openrouter/`：OpenRouter 配置、免费模型目录和自动切换。
+- `server/providers/zai/`：智谱 / Z.ai 官方接口配置和转发。
 - `src/providers/`：各渠道独立的配置表单。
 - `data/state.json`：管理密码哈希、渠道凭据、客户端密钥哈希及权限。
 - `data/usage.sqlite`：请求记录、累计计数、周期配额和模型检测结果；配置与用量分开保存，转发请求不重写配置文件。
@@ -111,7 +121,7 @@ src/
   components/   # 按业务复用的表单、抽屉和筛选组件
   composables/  # 提示、表格操作和未保存提醒
   layouts/      # 导航、刷新与页面容器
-  providers/    # WorkBuddy、OpenRouter 独立配置表单
+  providers/    # 上游渠道独立配置表单
   router/       # 页面路由和导航定义
   store/        # 管理状态、登录状态和界面偏好
   types/        # 公共类型

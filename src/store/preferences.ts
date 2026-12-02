@@ -2,7 +2,7 @@ import { ref, watch } from 'vue'
 
 const choices: Record<string, string[]> = {
   range: ['24h', '7d', '30d', 'all', 'custom'], channelState: ['all', 'enabled', 'disabled'],
-  statusFilter: ['success', 'error', 'disconnected'], channelType: ['workbuddy', 'openrouter'],
+  statusFilter: ['success', 'error', 'disconnected'], channelType: ['workbuddy', 'openrouter', 'zai'],
   keyState: ['enabled', 'disabled', 'expired'], sourceFilter: ['client', 'playground', 'probe'],
 }
 function valid(name: string, value: unknown, fallback: unknown) {

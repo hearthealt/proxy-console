@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { aggregate } from '../server/metrics.js';
 import { providerDefaults, publicProvider } from '../server/store.js';
+import { definitions } from '../server/providers/config.js';
 
 // 浏览器通过调试管道操作，测试写入仅修改内存夹具，不启动服务或监听端口。
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -85,6 +86,7 @@ let bootstrapDelay = 0, bootstrapFailure = false, bootstrapRequests = 0, authent
 let bootstrapBlocked = false, resumeBootstrap;
 let keyRotationDelay = 0, requestQuery = '', playgroundFailure = false;
 const fixtureId = 'provider-ui-created';
+let modelCatalogRequests = 0;
 const probeRecords = [{ providerId: providers[0].id, model: providers[0].models[0].id, ts: Date.now(), ok: true, status: 200, firstTokenMs: 125, durationMs: 500 }];
 async function fulfill(id, status, body, type = 'application/json') {
   await cdp('Fetch.fulfillRequest', { requestId: id, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: type }], body: Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)).toString('base64') });
@@ -105,22 +107,31 @@ events.set('Fetch.requestPaused', async ({ requestId, request }) => {
     if (bootstrapBlocked) await new Promise(resolve => { resumeBootstrap = resolve; });
     if (bootstrapDelay) await new Promise(resolve => setTimeout(resolve, bootstrapDelay));
     if (bootstrapFailure) return fulfill(requestId, 503, { error: { message: '模拟短暂断网' } });
-    return fulfill(requestId, 200, { providers: snapshot, keys, types: ['workbuddy', 'openrouter'].map(type => ({ type, label: providerDefaults(type).name, capabilities: { discover: type === 'openrouter', refresh: type === 'workbuddy' }, defaults: publicProvider(providerDefaults(type)) })) });
+    return fulfill(requestId, 200, { providers: snapshot, keys, types: Object.entries(definitions).map(([type, d]) => ({ type, label: d.label, capabilities: d.capabilities, baseUrlOptions: d.baseUrlOptions, defaults: publicProvider(providerDefaults(type)) })) });
   }
   if (url.pathname === '/api/providers' && request.method === 'POST') {
     const body = JSON.parse(request.postData);
-    if (body.type !== 'openrouter' || body.name !== 'UI 新增渠道') return fulfill(requestId, 422, { error: { message: '新增表单提交内容不匹配：' + body.type + ' / ' + body.name } });
-    const created = { ...publicProvider(providerDefaults(body.type)), name: body.name, id: fixtureId, slug: 'ui-created', enabled: false };
+    assert.equal(body.type, 'zai');
+    assert.equal(body.name, 'UI 新增渠道');
+    assert.equal(body.apiKey, 'fixture-zai-key');
+    assert.equal(body.baseUrl, 'https://open.bigmodel.cn/api/coding/paas/v4');
+    assert.deepEqual(body.models, [{ id: 'glm-5.4', upstream: 'glm-5.4' }]);
+    const created = { ...publicProvider(providerDefaults(body.type)), name: body.name, baseUrl: body.baseUrl, models: body.models, apiKeySet: true, id: fixtureId, slug: 'ui-created', enabled: false };
     providers.push(created);
     return fulfill(requestId, 201, created);
+  }
+  if (url.pathname === `/api/providers/${fixtureId}/models` && request.method === 'POST') {
+    if (++modelCatalogRequests === 1) return fulfill(requestId, 422, { error: { message: '此入口未提供模型列表，请手动添加模型 ID' } });
+    return fulfill(requestId, 200, { models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash'] });
   }
   if (url.pathname === '/api/providers/' + fixtureId) {
     const index = providers.findIndex(provider => provider.id === fixtureId);
     assert.ok(index >= 0, '夹具渠道存在');
     if (request.method === 'PATCH') {
-      const { name, enabled } = JSON.parse(request.postData);
+      const { name, enabled, models } = JSON.parse(request.postData);
       if (name !== undefined) providers[index].name = name;
       if (enabled !== undefined) providers[index].enabled = enabled;
+      if (models !== undefined) providers[index].models = models;
       return fulfill(requestId, 200, providers[index]);
     }
     if (request.method === 'DELETE') {
@@ -357,20 +368,40 @@ try {
   assert.equal(typeof resumeBootstrap, 'function', '发出保存前的刷新');
   await press('.provider-toolbar button', '添加渠道');
   await waitFor("!!document.querySelector('.n-drawer [aria-label=渠道名称]')", '新增渠道表单');
-  await selectOption('渠道类型', 'OpenRouter');
-  await waitFor("document.querySelector('.n-drawer [aria-label=渠道类型]').textContent.includes('OpenRouter')", '新增渠道类型已切换');
+  await selectOption('渠道类型', '智谱 / Z.ai');
+  await waitFor(`document.querySelector('.n-drawer [aria-label="上游 API Key"]')?.type === 'password'`, '智谱 API Key 密码框');
+  await selectOption('上游地址', '智谱 GLM Coding Plan');
+  await waitFor("document.querySelector('.n-drawer [aria-label=上游地址]').textContent.includes('智谱 GLM Coding Plan')", 'API 入口已切换');
+  await screenshot('ui-zai-channel');
+  await fill('.n-drawer [aria-label="上游 API Key"]', 'fixture-zai-key');
   await fill('.n-drawer [aria-label=渠道名称]', 'UI 新增渠道');
   await press('.n-drawer button', '保存');
   const row = "Array.from(document.querySelectorAll('.n-data-table-tbody tr')).find(row => row.textContent.includes('ui-created'))";
   await waitFor("Array.from(document.querySelectorAll('.n-message')).some(el=>el.textContent.includes('已保存'))", '刷新未返回时保存成功');
   bootstrapBlocked = false;
   resumeBootstrap();
+  await selectOption('筛选渠道类型', '智谱 / Z.ai');
   await waitFor(`${row}?.textContent.includes('UI 新增渠道')`, '新增后列表刷新');
   await evaluate(`${row}.querySelector('[aria-label=编辑]').click()`);
   await waitFor("document.querySelector('.n-drawer [aria-label=渠道名称]')?.value === 'UI 新增渠道'", '编辑加载已保存的值');
+  await waitFor(`document.querySelector('.n-drawer [aria-label="上游 API Key"]')?.placeholder === '已保存，留空保留'`, '编辑时已保存的密钥不回显');
+  assert.equal(await evaluate(`document.querySelector('.n-drawer [aria-label="上游 API Key"]').value`), '');
   await fill('.n-drawer [aria-label=渠道名称]', 'UI 编辑渠道');
+  await press('.n-drawer .n-tabs-tab', '模型');
+  await fill('.n-drawer [aria-label="模型 ID 1"]', 'glm-alias');
+  await press('.model-editor button', '获取模型');
+  await waitFor("Array.from(document.querySelectorAll('.n-message')).some(el=>el.textContent.includes('请手动添加模型 ID'))", '入口不支持时提示手动添加');
+  await evaluate("document.querySelectorAll('.n-message .n-base-close').forEach(button=>button.click())");
+  await press('.model-editor button', '获取模型');
+  await waitFor("!!document.querySelector('.model-catalog')", '显示可选模型目录');
+  assert.equal(await evaluate("document.querySelectorAll('.model-editor tbody tr').length"), 1, '拉取目录不会自动修改已有模型');
+  await selectOption('选择要导入的模型', 'glm-5.3');
+  await screenshot('ui-zai-model-catalog');
+  await press('.model-catalog button', '添加所选');
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.model-editor tbody tr')).map(row=>Array.from(row.querySelectorAll('input')).map(input=>input.value))"), [['glm-alias', 'glm-5.4'], ['glm-5.3', 'glm-5.3']]);
   await press('.n-drawer button', '保存');
   await waitFor(`${row}?.textContent.includes('UI 编辑渠道')`, '编辑后列表刷新');
+  assert.deepEqual(providers.find(provider => provider.id === fixtureId).models, [{ id: 'glm-alias', upstream: 'glm-5.4' }, { id: 'glm-5.3', upstream: 'glm-5.3' }], '保存时仅提交选中的模型');
   await evaluate(`${row}.querySelector('.n-switch').click()`);
   await waitFor(`${row}?.querySelector('.n-switch')?.getAttribute('aria-checked') === 'true'`, '渠道启用');
   assert.ok(await evaluate(`${row}.querySelector('[aria-label=删除]').disabled`), '启用渠道不能删除');
@@ -385,6 +416,7 @@ try {
   await waitFor("!!document.querySelector('.n-popconfirm')", '重新打开删除确认');
   await press('.n-popconfirm button', '删除');
   await waitFor(`!${row}`, '渠道删除后列表刷新');
+  await selectOption('筛选渠道类型', 'OpenRouter');
   await evaluate("document.querySelectorAll('.n-message .n-base-close').forEach(button=>button.click())");
   console.log('渠道搜索、条件筛选、新增、编辑、启停和删除检查通过');
   await navigate('API Keys');

@@ -1,6 +1,6 @@
 import { EventEmitter, once } from 'node:events';
 import { HttpError, requireThat } from './errors.js';
-import { hashPassword, verifyPassword, sessionId } from './security.js';
+import { hashPassword, verifyPassword } from './security.js';
 import { Backups, encryptBackup } from './backups.js';
 
 class ProbeResponse extends EventEmitter {
@@ -21,7 +21,7 @@ export function management({ store, metrics, gateway, adapters, sessions, login,
   const handler = async (req, res, url) => {
     const route = url.pathname;
     if (req.method === 'GET' && route === '/api/account') {
-      return sendJson(res, 200, { sessions: [...sessions].filter(([, v]) => v.expires > Date.now()).map(([id, v]) => ({ id, ...v, current: id === sessionId(req) })) });
+      return sendJson(res, 200, { sessions: sessions.list(sessions.requireCurrent(req).id) });
     }
     if (req.method === 'POST' && route === '/api/account/password') {
       const body = await readBody(req);
@@ -29,16 +29,20 @@ export function management({ store, metrics, gateway, adapters, sessions, login,
       requireThat(typeof body.password === 'string' && body.password.length >= 10 && body.password.length <= 256, '新密码需要 10–256 位');
       requireThat(await verifyPassword(body.currentPassword, current), '当前密码错误', 400);
       const replacement = await hashPassword(body.password);
-      if (!(sessions.get(sessionId(req))?.expires > Date.now())) throw new HttpError(401, '登录已失效，请重新登录', 'authentication_required');
+      sessions.requireCurrent(req);
       requireThat(current.hash === store.state.admin?.hash, '管理密码已更改，请重试', 409);
       store.transaction(() => { store.state.admin = replacement; });
-      sessions.clear(); login(req, res);
+      login(req, res);
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && route === '/api/account/revoke') {
       const body = await readBody(req);
-      if (body.id) { requireThat(body.id !== sessionId(req), '当前会话请使用退出登录'); sessions.delete(body.id); }
-      else for (const id of sessions.keys()) if (id !== sessionId(req)) sessions.delete(id);
+      const current = sessions.requireCurrent(req);
+      if (Object.hasOwn(body, 'id')) {
+        requireThat(typeof body.id === 'string' && /^[0-9a-f-]{36}$/.test(body.id), '会话 ID 无效');
+        requireThat(body.id !== current.id, '当前会话请使用退出登录');
+        sessions.revoke(body.id);
+      } else sessions.revokeOthers(current.id);
       return sendJson(res, 200, { ok: true });
     }
     if (route === '/api/backups' && req.method === 'GET') { backups.maybeAutomatic(); return sendJson(res, 200, backups.settings()); }
@@ -49,12 +53,12 @@ export function management({ store, metrics, gateway, adapters, sessions, login,
     }
     if (route === '/api/backups/preview' && req.method === 'POST') {
       const { envelope, password } = await readBody(req, 16 * 1024 * 1024);
-      return sendJson(res, 200, backups.preview(envelope, password, sessionId(req)));
+      return sendJson(res, 200, backups.preview(envelope, password, sessions.requireCurrent(req).id));
     }
     if (route === '/api/backups/restore' && req.method === 'POST') {
       const { token } = await readBody(req);
       requireThat(![...gateway.active.values()].some(n => n > 0) && !probing && ![...Object.values(adapters)].some(adapter => adapter.refreshing?.size), '请等待进行中的请求或续期结束后恢复', 409);
-      return sendJson(res, 200, backups.restore(token, sessionId(req)));
+      return sendJson(res, 200, backups.restore(token, sessions.requireCurrent(req).id));
     }
     if (route.startsWith('/api/backups/backup-') && req.method === 'GET') return sendJson(res, 200, backups.download(route.slice('/api/backups/'.length)));
     if (route === '/api/probes' && req.method === 'GET') return sendJson(res, 200, { records: metrics.probes(), running: probing });

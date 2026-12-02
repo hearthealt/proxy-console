@@ -4,4 +4,5 @@ import type { ProviderType } from '@/types'
 export const providerForms = {
   workbuddy: defineAsyncComponent(() => import('@/providers/workbuddy/Fields.vue')),
   openrouter: defineAsyncComponent(() => import('@/providers/openrouter/Fields.vue')),
+  zai: defineAsyncComponent(() => import('@/providers/zai/Fields.vue')),
 } satisfies Record<ProviderType, ReturnType<typeof defineAsyncComponent>>

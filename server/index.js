@@ -19,7 +19,7 @@ const store = new Store(directory), metrics = new Metrics(directory), transport 
 const analytics = new MetricsWorker(directory, retentionDays);
 const adapters = createAdapters(transport, store), gateway = new Gateway(store, metrics, adapters);
 const setupToken = store.state.admin ? undefined : randomBytes(24).toString('base64url');
-const app = createApp({ store, metrics, gateway, adapters, dist: path.join(root, 'dist'), setupToken, queryMetrics: (method, params) => analytics.query(method, params) });
+const app = createApp({ store, metrics, gateway, adapters, dist: path.join(root, 'dist'), setupToken, sessionTtlHours: process.env.ADMIN_SESSION_TTL_HOURS, queryMetrics: (method, params) => analytics.query(method, params) });
 // 后台只检查到期时间，备份逻辑由配置存储统一触发；空闲时也能定期备份。
 const backupTimer = setInterval(() => store.afterSave?.(), 60000);
 backupTimer.unref();
