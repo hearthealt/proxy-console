@@ -29,7 +29,7 @@ export function decryptBackup(envelope, password) {
 export class Backups {
   constructor(store) {
     this.store = store; this.directory = path.join(store.directory, 'backups'); this.keyFile = path.join(store.directory, 'backup-key.json');
-    this.pending = new Map(); this.lastError = null; this.restoring = false;
+    this.pending = new Map(); this.lastError = null;
     fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     store.afterSave = () => this.maybeAutomatic();
   }
@@ -61,7 +61,7 @@ export class Backups {
   }
   maybeAutomatic() {
     const setting = this.store.state.backup;
-    if (!setting?.autoBackup || this.restoring) return;
+    if (!setting?.autoBackup) return;
     try {
       const files = this.files();
       if (files.length && Date.now() - files[0].ts < setting.intervalHours * 3600000) return;
@@ -119,13 +119,10 @@ export class Backups {
       if (current?.rotatedAt && current.rotatedAt > (key.rotatedAt || 0)) Object.assign(key, { hash: current.hash, prefix: current.prefix, rotatedAt: current.rotatedAt });
     }
     // 恢复同一密钥时只增加累计值，避免旧备份重置已消耗的额度。
-    this.restoring = true;
-    try { this.store.database.transaction(() => {
-      const db = this.store.database.db;
+    this.store.restoreConfiguration(providers, keys, db => {
       for (const c of counters) db.prepare('INSERT INTO counters VALUES(?,?,?) ON CONFLICT(keyId) DO UPDATE SET used=max(used,excluded.used),lastUsedAt=max(coalesce(lastUsedAt,0),coalesce(excluded.lastUsedAt,0))').run(c.keyId, c.used, c.lastUsedAt ?? null);
       for (const q of quotas) db.prepare('INSERT INTO quotas VALUES(?,?,?,?,?,?,?) ON CONFLICT(keyId,period) DO UPDATE SET requests=max(requests,excluded.requests),tokens=max(tokens,excluded.tokens),cost=max(cost,excluded.cost),unknownTokens=max(unknownTokens,excluded.unknownTokens),unknownCost=max(unknownCost,excluded.unknownCost)').run(q.keyId, q.period, q.requests, q.tokens, q.cost, q.unknownTokens, q.unknownCost);
-      this.store.transaction(() => { this.store.state.providers = providers; this.store.state.keys = keys; });
-    }); } finally { this.restoring = false; }
+    });
     this.pending.delete(token);
     return { ok: true };
   }

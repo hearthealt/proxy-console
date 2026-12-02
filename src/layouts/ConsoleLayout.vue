@@ -28,6 +28,7 @@ const detailShow = ref(false), selectedRecord = ref<UsageRecord | null>(null)
 const connected = ref<boolean | null>(null), updatedAt = ref<number | null>(null), refreshing = ref(false)
 const baseUrl = window.location.origin + '/v1'
 let timer: ReturnType<typeof setInterval> | undefined, filterTimer: ReturnType<typeof setTimeout> | undefined, refreshRunning = false
+let queuedRefresh: { feedback: boolean } | undefined, disposed = false
 
 const mobileNav = ref(false), menuButton = ref<HTMLButtonElement | null>(null), closeButton = ref<HTMLButtonElement | null>(null)
 const mobileLayout = window.matchMedia('(max-width: 640px)')
@@ -69,7 +70,11 @@ const navGroups = computed(() => [
 ])
 
 async function refresh(silent = false, feedback = false) {
-  if (refreshRunning) return
+  if (disposed) return
+  if (refreshRunning) {
+    if (!silent) queuedRefresh = { feedback: feedback || Boolean(queuedRefresh?.feedback) }
+    return
+  }
   refreshRunning = true
   if (!silent) { refreshing.value = true; loading.value = true }
   try {
@@ -84,6 +89,9 @@ async function refresh(silent = false, feedback = false) {
   } finally {
     refreshRunning = false
     if (!silent) { loading.value = false; refreshing.value = false }
+    const next = queuedRefresh
+    queuedRefresh = undefined
+    if (next && !disposed) void refresh(false, next.feedback)
   }
 }
 
@@ -108,7 +116,7 @@ onMounted(() => {
     if (autoRefresh.value && ['providers', 'keys', 'usage', 'requests'].includes(active.value) && !document.hidden && !providerShow.value && !keyShow.value && !detailShow.value && !pending.value.size && !interacting) refresh(true)
   }, 15000)
 })
-onUnmounted(() => { if (timer) clearInterval(timer); if (filterTimer) clearTimeout(filterTimer); invalidate() })
+onUnmounted(() => { disposed = true; if (timer) clearInterval(timer); if (filterTimer) clearTimeout(filterTimer); invalidate() })
 </script>
 
 <template>

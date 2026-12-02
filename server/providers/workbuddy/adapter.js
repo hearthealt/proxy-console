@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../../errors.js';
-import { openResponse } from '../../upstream.js';
+import { abortable, openResponse } from '../../upstream.js';
 import { upstreamFailure } from '../../upstream-errors.js';
 
 const compatibilityMaxTokens = 2048;
+const sameAccount = (a, b) => ['baseUrl', 'proxy', 'userId', 'uin'].every(field => a[field] === b[field]);
+const sameCredentials = (a, b) => sameAccount(a, b) && a.accessToken === b.accessToken && a.refreshToken === b.refreshToken;
+const staleRefresh = () => new HttpError(409, '渠道凭据已更改，请重新续期', 'credentials_changed');
 
 function requestShape(payload) {
   // 只保留长度、计数和固定角色，不记录工具名、提示词或参数内容。
@@ -39,7 +42,13 @@ export class WorkBuddyAdapter {
     };
   }
   async refresh(p) {
-    if (this.refreshing.has(p.id)) return this.refreshing.get(p.id);
+    p = { ...p };
+    const running = this.refreshing.get(p.id);
+    if (running) {
+      if (sameCredentials(p, running.credentials)) return running.task;
+      throw staleRefresh();
+    }
+    if (!sameCredentials(p, this.store.provider(p.id))) throw staleRefresh();
     if (!p.refreshToken) throw new HttpError(401, 'WorkBuddy Token 失效，请更新凭据', 'authentication_error');
     const task = (async () => {
       // 刷新独立于单个客户端断开，避免并发重复使用 Refresh Token。
@@ -53,10 +62,9 @@ export class WorkBuddyAdapter {
       const json = await response.json();
       const d = json?.data?.data || json?.data;
       if (!d?.accessToken) throw new HttpError(401, 'WorkBuddy 续期响应无效', 'authentication_error');
+      const current = this.store.provider(p.id);
+      if (!sameCredentials(current, p)) throw staleRefresh();
       this.store.transaction(() => {
-        const current = this.store.provider(p.id);
-        // 管理员已手动换过 Token 时保留管理员的更新。
-        if (current.accessToken !== p.accessToken) return;
         current.accessToken = d.accessToken;
         if (d.refreshToken) current.refreshToken = d.refreshToken;
         if (d.expiresIn) current.expiresAt = Date.now() + Number(d.expiresIn) * 1000;
@@ -65,12 +73,12 @@ export class WorkBuddyAdapter {
       });
       return this.store.provider(p.id);
     })();
-    this.refreshing.set(p.id, task);
+    this.refreshing.set(p.id, { credentials: p, task });
     try { return await task; }
     catch (error) {
-      this.store.transaction(() => {
-        const current = this.store.state.providers.find(v => v.id === p.id);
-        if (current && current.accessToken === p.accessToken) { current.lastRefreshAt = Date.now(); current.lastRefreshOk = false; current.lastRefreshError = error.code === 'authentication_error' ? '续期失败，请更新凭据' : '续期连接失败'; }
+      const current = this.store.state.providers.find(v => v.id === p.id);
+      if (current && sameCredentials(current, p)) this.store.transaction(() => {
+        current.lastRefreshAt = Date.now(); current.lastRefreshOk = false; current.lastRefreshError = error.code === 'authentication_error' ? '续期失败，请更新凭据' : '续期连接失败';
       });
       throw error;
     } finally { this.refreshing.delete(p.id); }
@@ -94,10 +102,18 @@ export class WorkBuddyAdapter {
     }), signal);
     let provider = p, response = await send(provider, payload);
     if (response.status === 401) {
-      await response.body?.cancel();
-      const current = this.store.provider(p.id);
-      provider = current.accessToken !== p.accessToken ? current : await this.refresh(p);
-      signal.throwIfAborted();
+      try {
+        await response.body?.cancel();
+        signal.throwIfAborted();
+        const current = this.store.provider(p.id);
+        if (!current.enabled || !sameAccount(p, current)) throw staleRefresh();
+        provider = current.accessToken !== p.accessToken ? current : await abortable(this.refresh(current), signal);
+        if (!provider.enabled) throw staleRefresh();
+        signal.throwIfAborted();
+      } catch (error) {
+        // 首次对话已经被拒绝；凭据续期不是生成请求。
+        throw Object.assign(new HttpError(error.status || 502, error instanceof HttpError ? error.message : 'WorkBuddy 续期连接失败', error instanceof HttpError ? error.code : 'upstream_error'), { noGeneration: true });
+      }
       response = await send(provider, payload);
     }
     const highLimit = Number.isFinite(payload.max_tokens) && payload.max_tokens > compatibilityMaxTokens;

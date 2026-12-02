@@ -8,6 +8,21 @@ import { migrateSlugs, nextSlug, validateSlug } from './provider-slugs.js';
 import { UsageDatabase } from './database.js';
 
 const secrets = [...new Set(Object.values(definitions).flatMap(d => d.secrets))];
+const persistable = state => ({ ...state, keys: state.keys.map(({ used, lastUsedAt, ...k }) => k) });
+
+function syncDirectory(directory) {
+  // Windows 无法用 fs.open 打开目录句柄；文件本身仍执行 flush。
+  if (process.platform === 'win32') return;
+  const fd = fs.openSync(directory, 'r');
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+
+function writeJson(file, value, durable = false) {
+  const temp = file + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify(value, null, 2), { mode: 0o600, flush: durable });
+  fs.renameSync(temp, file);
+  if (durable) syncDirectory(path.dirname(file));
+}
 const text = (v, max = 2048) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 const integer = (v, min, max, fallback) => {
   const n = v ?? fallback;
@@ -105,10 +120,11 @@ export class Store {
   constructor(directory) {
     this.directory = directory;
     this.file = path.join(directory, 'state.json');
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    this.restoreFile = path.join(directory, 'restore-pending.json');
+    this.database = new UsageDatabase(directory);
+    this.recoverRestore();
     this.state = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : { version: 1, admin: null, providers: [], keys: [] };
     requireThat(this.state.version === 1 && Array.isArray(this.state.providers) && Array.isArray(this.state.keys), '数据文件格式无效', 500);
-    this.database = new UsageDatabase(directory);
     this.database.initialize(this.state.keys);
     for (const k of this.state.keys) { const counter = this.database.counter(k.id); k.used = counter.used; if (counter.lastUsedAt != null) k.lastUsedAt = counter.lastUsedAt; }
     for (const p of this.state.providers) Object.assign(p, { ...providerDefaults(p.type), ...p });
@@ -127,11 +143,33 @@ export class Store {
   }
 
   save() {
-    const temp = this.file + '.tmp';
-    const state = { ...this.state, keys: this.state.keys.map(({ used, lastUsedAt, ...k }) => k) };
-    fs.writeFileSync(temp, JSON.stringify(state, null, 2), { mode: 0o600 });
-    fs.renameSync(temp, this.file);
+    this.recoverRestore();
+    writeJson(this.file, persistable(this.state));
     this.afterSave?.();
+  }
+
+  recoverRestore() {
+    let text;
+    try { text = fs.readFileSync(this.restoreFile, 'utf8'); }
+    catch (error) { if (error.code === 'ENOENT') return; throw error; }
+    const journal = JSON.parse(text);
+    const committed = this.database.db.prepare("SELECT value FROM metadata WHERE name='restore-commit'").get();
+    if (committed?.value === journal.id) writeJson(this.file, journal.state, true);
+    fs.unlinkSync(this.restoreFile);
+    syncDirectory(this.directory);
+  }
+
+  restoreConfiguration(providers, keys, mergeUsage) {
+    this.recoverRestore();
+    const state = { ...this.state, providers, keys }, id = randomUUID();
+    // 凭据只放在本地配置日记中；SQLite 只保存与配额同事务提交的标记。
+    writeJson(this.restoreFile, { id, state: persistable(state) }, true);
+    this.database.transaction(() => {
+      mergeUsage(this.database.db);
+      this.database.db.prepare("INSERT OR REPLACE INTO metadata VALUES('restore-commit',?)").run(id);
+    });
+    this.state = state;
+    this.recoverRestore();
   }
 
   transaction(change) {

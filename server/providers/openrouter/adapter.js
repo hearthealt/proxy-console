@@ -1,5 +1,6 @@
 import { HttpError } from '../../errors.js';
 import { abortable, openResponse, retryable } from '../../upstream.js';
+import { rejectedBeforeGeneration } from '../../upstream-errors.js';
 
 export class OpenRouterAdapter {
   constructor(transport) { this.transport = transport; this.catalog = new Map(); this.latencies = new Map(); this.loading = new Map(); }
@@ -32,12 +33,15 @@ export class OpenRouterAdapter {
     samples.push(value);
     this.latencies.set(key, samples.slice(-20));
   }
-  async chat(p, body, model, signal) {
+  async chat(p, body, model, signal, { unreported } = {}) {
     const auto = model === p.autoModelId;
     let models = p.freeModels.length ? [...p.freeModels] : ['openrouter/free'];
     if (auto && p.fetchFreeModels) {
       try { models = await this.models(p, signal); }
-      catch { signal.throwIfAborted(); /* 拉取失败时使用配置的候选模型。 */ }
+      catch {
+        if (signal.aborted) throw Object.assign(new HttpError(504, '等待模型目录超时', 'upstream_timeout'), { noGeneration: true });
+        // 拉取失败时使用配置的候选模型。
+      }
     }
     if (!auto) models = [model];
     if (auto && p.trackLatency) models.sort((a, b) => {
@@ -60,7 +64,8 @@ export class OpenRouterAdapter {
         if (p.trackLatency) this.latency(p, chosen, Date.now() - started);
         // 尚未输出正文时才可切换模型。
         if (auto && retryable(response.status) && i < models.length - 1) {
-          await response.body?.cancel();
+          if (!rejectedBeforeGeneration(response.status)) unreported?.();
+          await response.body?.cancel().catch(() => {});
           if (p.trackLatency) this.latency(p, chosen, p.modelTimeoutMs * 2);
           continue;
         }
@@ -69,6 +74,7 @@ export class OpenRouterAdapter {
         signal.throwIfAborted();
         if (p.trackLatency) this.latency(p, chosen, p.modelTimeoutMs * 2);
         if (!auto || i === models.length - 1 || (error.status && !retryable(error.status))) throw error;
+        if (!error.noGeneration) unreported?.();
       }
     }
     throw new HttpError(504, '没有可用的候选模型', 'upstream_timeout');

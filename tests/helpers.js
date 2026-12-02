@@ -8,6 +8,8 @@ import { Metrics } from '../server/metrics.js';
 import { Gateway } from '../server/gateway.js';
 import { createApp } from '../server/app.js';
 
+export const setupToken = 'fixture-local-initialization-code';
+
 export class FakeResponse extends EventEmitter {
   constructor() { super(); this.headers = {}; this.headersSent = false; this.writableEnded = false; this.destroyed = false; this.statusCode = 200; this.chunks = []; }
   setHeader(name, value) { this.headers[name.toLowerCase()] = value; }
@@ -33,8 +35,13 @@ export async function request(app, url, { method = 'GET', body, headers = {}, ad
 export function fixture(t, adapters = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-console-test-'));
   const store = new Store(directory), metrics = new Metrics(directory), gateway = new Gateway(store, metrics, adapters);
-  t.after(() => { metrics.close(); store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
-  const app = createApp({ store, metrics, gateway, adapters, dist: path.join(directory, 'dist') });
+  t.after(() => {
+    metrics.close(); store.close();
+    const target = fs.realpathSync(directory), parent = fs.realpathSync(os.tmpdir());
+    if (target !== path.join(parent, path.basename(directory)) || !/^proxy-console-test-[a-zA-Z0-9]+$/.test(path.basename(target))) throw new Error('拒绝清理非测试目录');
+    fs.rmSync(target, { recursive: true });
+  });
+  const app = createApp({ store, metrics, gateway, adapters, dist: path.join(directory, 'dist'), setupToken });
   return { directory, store, metrics, gateway, app };
 }
 

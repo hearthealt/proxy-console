@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { fixture, request, channel, clientKey, completion, sse, FakeResponse } from './helpers.js';
+import { setupToken, fixture, request, channel, clientKey, completion, sse, FakeResponse } from './helpers.js';
 import { consumeSse } from '../server/completion.js';
 import { OpenRouterAdapter } from '../server/providers/openrouter/adapter.js';
 import { decryptBackup } from '../server/backups.js';
@@ -9,7 +9,7 @@ import { decryptBackup } from '../server/backups.js';
 const body = { model: 'openrouter/free', messages: [{ role: 'user', content: 'private fixture' }] };
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 async function admin(app) {
-  const response = await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123' } });
+  const response = await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123', setupToken } });
   return { cookie: response.headers['set-cookie'].split(';')[0] };
 }
 function delayedRequest(url, headers, gate, started, value) {

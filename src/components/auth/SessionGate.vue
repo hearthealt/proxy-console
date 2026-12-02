@@ -8,7 +8,7 @@ const Console = defineAsyncComponent(() => import('@/layouts/ConsoleLayout.vue')
 const message = useMessage()
 const session = useSessionStore()
 const { ready, authenticated, initialized, canSetup, busy, connectionFailed } = session
-const password = ref('')
+const password = ref(''), setupToken = ref('')
 async function loadSession() {
   try {
     await session.loadSession()
@@ -16,14 +16,14 @@ async function loadSession() {
   } catch (e) { message.error((e as Error).message) }
 }
 async function login() {
-  if (!password.value || busy.value) return
+  if (!password.value || busy.value || (!initialized.value && (!canSetup.value || !setupToken.value.trim()))) return
   try {
-    await session.login(password.value)
-    password.value = ''
+    await session.login(password.value, setupToken.value.trim())
+    password.value = ''; setupToken.value = ''
     message.success('已登录')
   } catch (e) { message.error((e as Error).message) }
 }
-function expired() { session.clearSession(); password.value = '' }
+function expired() { session.clearSession(); password.value = ''; setupToken.value = '' }
 onMounted(() => { loadSession(); window.addEventListener('session-expired', expired) })
 onUnmounted(() => window.removeEventListener('session-expired', expired))
 </script>
@@ -39,7 +39,10 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
         <n-form-item label="管理密码">
           <n-input v-model:value="password" type="password" show-password-on="click" :placeholder="initialized ? '输入管理密码' : '请设置至少 10 位管理密码'" :input-props="{ name: 'password', autocomplete: initialized ? 'current-password' : 'new-password', 'aria-label': '管理密码' }" @keydown.enter.prevent="login" />
         </n-form-item>
-        <n-button block type="primary" attr-type="submit" :loading="busy" :disabled="!password || (!initialized && !canSetup)">{{ initialized ? '登录' : '设置密码' }}</n-button>
+        <n-form-item v-if="!initialized && canSetup" label="初始化码">
+          <n-input v-model:value="setupToken" type="password" show-password-on="click" placeholder="本机服务终端显示的初始化码" :maxlength="128" :input-props="{ name: 'setup-code', autocomplete: 'one-time-code', 'aria-label': '初始化码', 'aria-required': true }" />
+        </n-form-item>
+        <n-button block type="primary" attr-type="submit" :loading="busy" :disabled="!password || (!initialized && (!canSetup || !setupToken.trim()))">{{ initialized ? '登录' : '设置密码' }}</n-button>
         <n-button v-if="connectionFailed" text @click="loadSession">重新连接</n-button>
       </div>
     </n-form>

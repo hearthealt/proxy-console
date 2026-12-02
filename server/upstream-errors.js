@@ -10,6 +10,8 @@ const messages = {
 };
 const safeCodes = new Set(['bad_request', 'invalid_request_error', 'invalid_argument', 'invalid_parameter', 'invalid_params', 'param_error', 'unsupported_parameter', 'model_not_found', 'validation_error']);
 const errorSize = 16 * 1024;
+// HTTP 层明确拒绝的请求未进入生成；连接异常、5xx 与流中断仍按不确定处理。
+export const rejectedBeforeGeneration = status => [400, 401, 403, 404, 405, 413, 415, 422, 429].includes(status);
 
 function classify(fields) {
   // 只输出固定分类，绝不保留上游消息、参数值或请求正文。
@@ -72,6 +74,7 @@ export async function upstreamFailure(response, signal) {
   const reason = diagnostic ? `：${messages[diagnostic]}` : '';
   const code = receipt.code == null ? '' : `（上游错误码 ${receipt.code}）`;
   const error = new HttpError(response.status, `上游返回 HTTP ${response.status}${reason}${code}`, 'upstream_error');
+  error.noGeneration = rejectedBeforeGeneration(response.status);
   if (diagnostic) error.upstreamDiagnostic = diagnostic;
   if (details) error.upstreamReply = receipt;
   return error;

@@ -106,6 +106,9 @@ export class Metrics {
       cursor = page.at(-1);
     }
   }
+  pruneRequests(before, batch = 500) {
+    return this.db.prepare('DELETE FROM requests WHERE rowid IN (SELECT rowid FROM requests WHERE ts<? ORDER BY ts LIMIT ?)').run(before, batch).changes;
+  }
   probe(record) { this.db.prepare('INSERT OR REPLACE INTO probes VALUES(?,?,?,?)').run(record.providerId, record.model, record.ts, JSON.stringify(record)); }
   probes() { return this.db.prepare('SELECT record FROM probes ORDER BY ts DESC').all().map(r => JSON.parse(r.record)); }
   close() { this.database.close(); }

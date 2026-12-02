@@ -5,16 +5,18 @@ import { AdjustmentsHorizontal, Copy, Eraser, PlayerStop, Send } from '@vicons/t
 import { copy } from '@/utils/clipboard'
 import { number, duration, money } from '@/utils/format'
 import { sendPlayground } from '@/api/playground'
+import { useConsoleStore } from '@/store/console'
 import type { ApiKey, Provider } from '@/types'
 
 const props = defineProps<{ providers: Provider[]; keys: ApiKey[] }>(), message = useMessage()
+const { now } = useConsoleStore()
 const keyId = ref<string | null>(props.keys.find(k => k.enabled)?.id || null), providerId = ref<string | null>(null), model = ref<string | null>(null)
 const prompt = ref(''), maxTokens = ref(2048), stream = ref(true), busy = ref(false), output = ref(''), reasoning = ref(''), resultTab = ref('content')
 const usage = ref<Record<string, number> | null>(null), elapsed = ref<number | null>(null), first = ref<number | null>(null)
 const resultState = ref<'idle' | 'running' | 'success' | 'stopped' | 'error'>('idle')
 const visibleOutput = computed(() => resultTab.value === 'reasoning' ? reasoning.value : output.value)
 const stateLabel = computed(() => ({ idle: '待发送', running: '生成中', success: '已完成', stopped: '已停止', error: '失败' })[resultState.value])
-const availableKeys = computed(() => props.keys.filter(k => k.enabled && (!k.expiresAt || k.expiresAt > Date.now())))
+const availableKeys = computed(() => props.keys.filter(k => k.enabled && (!k.expiresAt || k.expiresAt > now.value)))
 const key = computed(() => props.keys.find(k => k.id === keyId.value))
 const channels = computed(() => props.providers.filter(p => p.enabled && key.value?.providerIds.includes(p.id)))
 const models = computed(() => [...new Set(channels.value.filter(p => !providerId.value || p.id === providerId.value).flatMap(p => p.models.map(m => m.id)))].filter(id => !key.value?.modelAllowlist?.length || key.value.modelAllowlist.includes(id)).map(id => ({ label: id, value: id })))

@@ -1,4 +1,4 @@
-import { computed, inject, provide, ref, type InjectionKey, type Ref } from 'vue'
+import { computed, inject, onScopeDispose, provide, ref, watch, type InjectionKey, type Ref } from 'vue'
 import { getBootstrap, getRequests, getStats } from '@/api/console'
 import { preference } from './preferences'
 import type { Bootstrap, Stats, UsageRecord } from '@/types'
@@ -29,9 +29,29 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
   })
   const providerOptions = computed(() => data.value.providers.map(p => ({ label: p.name, value: p.id })))
   const keyOptions = computed(() => data.value.keys.map(k => ({ label: k.name, value: k.id })))
-  let generation = 0
+  const now = ref(Date.now())
+  let clock: ReturnType<typeof setTimeout> | undefined
+  const tick = () => {
+    const current = Date.now()
+    if (current === now.value) scheduleClock()
+    else now.value = current
+  }
+  function scheduleClock() {
+    clearTimeout(clock)
+    let next = Infinity
+    for (const p of data.value.providers) if (p.health?.openUntil && p.health.openUntil > now.value) next = Math.min(next, p.health.openUntil)
+    for (const k of data.value.keys) if (k.expiresAt && k.expiresAt > now.value) next = Math.min(next, k.expiresAt)
+    if (Number.isFinite(next)) clock = setTimeout(tick, Math.min(2_147_483_647, Math.max(1, next - Date.now())))
+  }
+  watch([data, now], scheduleClock)
+  document.addEventListener('visibilitychange', tick)
+  onScopeDispose(() => { clearTimeout(clock); document.removeEventListener('visibilitychange', tick) })
+  let generation = 0, bootstrapGeneration = 0
   async function loadData() {
+    const current = ++bootstrapGeneration
     const result = await getBootstrap()
+    if (current !== bootstrapGeneration) return
+    tick()
     // 内容没变化时保留原对象，避免静默刷新引起表格重绘。
     if (JSON.stringify(result) !== JSON.stringify(data.value)) data.value = result
   }
@@ -48,8 +68,8 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
       total.value = result.total; records.value = result.records
     }
   }
-  const invalidate = () => { generation++ }
-  return { data, loading, stats, records, total, page, pending, autoRefresh, range, providerFilter, keyFilter, statusFilter, modelFilter, errorFilter, minDuration, maxDuration, customRange, sourceFilter, requestIdFilter, requestFields, query, providerOptions, keyOptions, loadData, loadView, invalidate }
+  const invalidate = () => { generation++; bootstrapGeneration++ }
+  return { data, now, loading, stats, records, total, page, pending, autoRefresh, range, providerFilter, keyFilter, statusFilter, modelFilter, errorFilter, minDuration, maxDuration, customRange, sourceFilter, requestIdFilter, requestFields, query, providerOptions, keyOptions, loadData, loadView, invalidate }
 }
 
 const consoleStoreKey: InjectionKey<ReturnType<typeof createConsoleStore>> = Symbol('consoleStore')

@@ -104,25 +104,36 @@ export class Gateway {
       const available = candidates.filter(p => options.source === 'probe' || this.channelHealth(p.id).openUntil <= Date.now());
       requireThat(available.length, '渠道正在冷却，请稍后重试', 503);
       if (!options.bypassQuota) spans = this.reserve(key);
-      signal = AbortSignal.any([controller.signal, AbortSignal.timeout(Math.min(available[0].timeoutMs, options.timeoutMs || Infinity))]);
+      const overall = AbortSignal.any([controller.signal, AbortSignal.timeout(options.timeoutMs ?? 900000)]);
+      const unreported = () => { record.unreportedAttempt = true; };
       let result;
       for (let i = 0; i < Math.min(available.length, 5); i++) {
+        signal = overall;
+        overall.throwIfAborted();
         const provider = structuredClone(available[i]), mapped = provider.models.find(m => m.id === body.model).upstream, started = Date.now();
+        const attempt = new AbortController();
+        signal = AbortSignal.any([overall, attempt.signal, AbortSignal.timeout(provider.timeoutMs)]);
         selected = provider;
-        Object.assign(record, { providerId: provider.id, providerName: provider.name, providerType: provider.type, upstreamModel: mapped, upstreamStarted: true });
+        Object.assign(record, { providerId: provider.id, providerName: provider.name, providerType: provider.type, upstreamModel: mapped });
         let metadata;
         try {
-          result = await this.adapters[provider.type].chat(provider, body, mapped, signal, { protocol: record.protocol });
+          result = await this.adapters[provider.type].chat(provider, body, mapped, signal, { protocol: record.protocol, unreported });
           metadata = result.metadata;
           if (!result.response.ok) throw await upstreamFailure(result.response, signal);
+          record.upstreamStarted = true;
           record.attempts.push({ providerId: provider.id, providerName: provider.name, status: 200, durationMs: Date.now() - started, ...metadata });
           break;
         } catch (error) {
+          const timeout = signal.aborted && !controller.signal.aborted;
+          if (!error.noGeneration) unreported();
+          if (timeout) error = Object.assign(new HttpError(504, '上游请求超时', 'upstream_timeout'), { upstreamMetadata: error.upstreamMetadata });
+          attempt.abort();
+          signal = overall;
           record.attempts.push({ providerId: provider.id, providerName: provider.name, status: error.status || 502, errorCode: error.code || 'upstream_error', durationMs: Date.now() - started,
             ...metadata, ...error.upstreamMetadata, ...(error.upstreamDiagnostic ? { upstreamDiagnostic: error.upstreamDiagnostic } : {}),
             ...(error.upstreamReply ? { upstreamReply: error.upstreamReply } : {}) });
           if (!controller.signal.aborted && options.source !== 'probe') this.mark(provider, error);
-          if (signal.aborted || !provider.failover || providerId || i === Math.min(available.length, 5) - 1 || (error.status && !retryable(error.status))) throw error;
+          if (overall.aborted || !provider.failover || providerId || i === Math.min(available.length, 5) - 1 || (error.status && !retryable(error.status))) throw error;
         }
       }
       record.upstreamModel = result.model;
@@ -182,7 +193,9 @@ export class Gateway {
       // 中断时仍保留已经收到的用量；上游没返回的字段保持未知。
       Object.assign(record, usageFields(usage));
       if (spans) {
-        this.active.set(key.id, Math.max(0, (this.active.get(key.id) || 1) - 1));
+        const count = this.active.get(key.id) || 1;
+        if (count > 1) this.active.set(key.id, count - 1);
+        else this.active.delete(key.id);
         try { this.store.database.transaction(() => this.store.database.settle(key.id, spans, record)); } catch { console.error('配额用量写入失败'); }
       }
       // 仅记录请求元数据，不记录对话、Token 凭据或上游错误原文。

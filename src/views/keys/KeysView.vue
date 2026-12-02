@@ -12,19 +12,19 @@ import { useTableActions } from '@/composables/useTableActions'
 import type { ApiKey } from '@/types'
 
 const emit = defineEmits<{ edit: [ApiKey | null] }>()
-const { data, loading, pending } = useConsoleStore()
+const { data, now, loading, pending } = useConsoleStore()
 const { run, actionButton, deleteButton } = useTableActions()
 const search = ref(''), keyState = preference<string | null>('keyState', null)
 const editKey = (key: ApiKey | null) => emit('edit', key)
 
-const activeKeysCount = computed(() => data.value.keys.filter(k => k.enabled && (!k.expiresAt || k.expiresAt > Date.now())).length)
+const activeKeysCount = computed(() => data.value.keys.filter(k => k.enabled && (!k.expiresAt || k.expiresAt > now.value)).length)
 const todayRequests = computed(() => data.value.keys.reduce((sum, k) => sum + (k.usage?.daily.requests || 0), 0))
 const todayCost = computed(() => data.value.keys.reduce((sum, k) => sum + (k.usage?.daily.cost || 0), 0))
 const activeInflight = computed(() => data.value.keys.reduce((sum, k) => sum + (k.active || 0), 0))
 
 const filteredKeys = computed(() => data.value.keys.filter(k => (
   (!search.value || (k.name + ' ' + k.prefix).toLowerCase().includes(search.value.toLowerCase())) &&
-  (!keyState.value || (keyState.value === 'expired' ? Boolean(k.expiresAt && k.expiresAt <= Date.now()) : keyState.value === 'enabled' ? k.enabled && (!k.expiresAt || k.expiresAt > Date.now()) : !k.enabled))
+  (!keyState.value || (keyState.value === 'expired' ? Boolean(k.expiresAt && k.expiresAt <= now.value) : keyState.value === 'enabled' ? k.enabled && (!k.expiresAt || k.expiresAt > now.value) : !k.enabled))
 )))
 
 const keyColumns = computed<DataTableColumns<ApiKey>>(() => [

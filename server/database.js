@@ -58,10 +58,10 @@ export class UsageDatabase {
   }
   settle(keyId, spans, record) {
     const tokens = record.totalTokens ?? (record.promptTokens != null && record.completionTokens != null ? record.promptTokens + record.completionTokens : null);
-    // 未向上游发出的失败没有消耗；已发出的请求缺少用量时保留未知状态。
-    const unknown = record.upstreamStarted ? 1 : 0;
+    // 已受理但缺少用量，或前一次尝试结果不确定时暂停对应配额。
+    const unknown = value => Number(Boolean(record.unreportedAttempt || (record.upstreamStarted && value == null)));
     const stmt = this.db.prepare('UPDATE quotas SET tokens=tokens+?,cost=cost+?,unknownTokens=unknownTokens+?,unknownCost=unknownCost+? WHERE keyId=? AND period=?');
-    for (const period of spans) stmt.run(tokens ?? 0, record.cost ?? 0, tokens == null ? unknown : 0, record.cost == null ? unknown : 0, keyId, period);
+    for (const period of spans) stmt.run(tokens ?? 0, record.cost ?? 0, unknown(tokens), unknown(record.cost), keyId, period);
   }
   close() { this.db.close(); }
 }

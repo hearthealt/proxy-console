@@ -12,10 +12,10 @@ export function useSessionStore() {
     } catch (error) { connectionFailed.value = true; throw error }
     finally { ready.value = true }
   }
-  async function login(password: string) {
+  async function login(password: string, setupToken: string) {
     if (busy.value) return
     busy.value = true
-    try { await signIn(password, initialized.value); authenticated.value = true; initialized.value = true }
+    try { await signIn(password, initialized.value, setupToken); authenticated.value = true; initialized.value = true }
     finally { busy.value = false }
   }
   const clearSession = () => { authenticated.value = false }

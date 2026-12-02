@@ -8,6 +8,8 @@ import { providerDefaults, publicProvider } from '../server/store.js';
 
 // 浏览器通过调试管道操作，测试写入仅修改内存夹具，不启动服务或监听端口。
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = fs.realpathSync(path.resolve(root, process.env.UI_DIST_DIR || 'dist'));
+assert.ok(dist.startsWith(fs.realpathSync(root) + path.sep), '构建产物必须位于工作区内');
 const executable = process.env.UI_BROWSER_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -15,6 +17,7 @@ const executable = process.env.UI_BROWSER_PATH || [
 assert.ok(executable, '未找到 Chrome 或 Edge，可设置 UI_BROWSER_PATH');
 const reports = path.join(root, 'reports');
 fs.mkdirSync(reports, { recursive: true });
+assert.equal(fs.realpathSync(reports), path.join(fs.realpathSync(root), 'reports'), '测试输出目录不能使用链接');
 const profile = fs.mkdtempSync(path.join(reports, 'browser-profile-'));
 const chrome = spawn(executable, [
   '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
@@ -78,7 +81,8 @@ const records = Array.from({ length: 20 }, (_, i) => ({
   client: '192.168.1.30', ...(i === 7 ? { errorCode: 'rate_limit' } : i === 8 ? { errorCode: 'client_disconnected', ok: false, status: 499 } : {}),
 }));
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
-let bootstrapDelay = 0, bootstrapFailure = false, bootstrapRequests = 0, authenticated = true;
+let bootstrapDelay = 0, bootstrapFailure = false, bootstrapRequests = 0, authenticated = true, initialized = true;
+let bootstrapBlocked = false, resumeBootstrap;
 let keyRotationDelay = 0, requestQuery = '', playgroundFailure = false;
 const fixtureId = 'provider-ui-created';
 const probeRecords = [{ providerId: providers[0].id, model: providers[0].models[0].id, ts: Date.now(), ok: true, status: 200, firstTokenMs: 125, durationMs: 500 }];
@@ -88,13 +92,20 @@ async function fulfill(id, status, body, type = 'application/json') {
 events.set('Fetch.requestPaused', async ({ requestId, request }) => {
   const url = new URL(request.url);
   if (url.origin !== 'http://ui.proxy.test') return cdp('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
-  if (url.pathname === '/api/session') return fulfill(requestId, 200, { initialized: true, authenticated, canSetup: true });
+  if (url.pathname === '/api/session') return fulfill(requestId, 200, { initialized, authenticated, canSetup: !initialized });
   if (url.pathname === '/api/login') return fulfill(requestId, 401, { error: { message: '测试密码错误' } });
+  if (url.pathname === '/api/setup') {
+    assert.deepEqual(JSON.parse(request.postData), { password: 'test-password', setupToken: 'test-setup-code' });
+    initialized = true; authenticated = true;
+    return fulfill(requestId, 200, { ok: true });
+  }
   if (url.pathname === '/api/bootstrap') {
     bootstrapRequests++;
+    const snapshot = bootstrapBlocked ? structuredClone(providers) : providers;
+    if (bootstrapBlocked) await new Promise(resolve => { resumeBootstrap = resolve; });
     if (bootstrapDelay) await new Promise(resolve => setTimeout(resolve, bootstrapDelay));
     if (bootstrapFailure) return fulfill(requestId, 503, { error: { message: '模拟短暂断网' } });
-    return fulfill(requestId, 200, { providers, keys, types: ['workbuddy', 'openrouter'].map(type => ({ type, label: providerDefaults(type).name, capabilities: { discover: type === 'openrouter', refresh: type === 'workbuddy' }, defaults: publicProvider(providerDefaults(type)) })) });
+    return fulfill(requestId, 200, { providers: snapshot, keys, types: ['workbuddy', 'openrouter'].map(type => ({ type, label: providerDefaults(type).name, capabilities: { discover: type === 'openrouter', refresh: type === 'workbuddy' }, defaults: publicProvider(providerDefaults(type)) })) });
   }
   if (url.pathname === '/api/providers' && request.method === 'POST') {
     const body = JSON.parse(request.postData);
@@ -132,8 +143,8 @@ events.set('Fetch.requestPaused', async ({ requestId, request }) => {
     return fulfill(requestId, 200, 'data: {"choices":[{"index":0,"delta":{"content":"模拟回答"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"cost":0}}\n\ndata: [DONE]\n\n', 'text/event-stream');
   }
   if (url.pathname.startsWith('/api/')) return fulfill(requestId, 405, { error: { message: '浏览器检查不执行写入' } });
-  const file = path.resolve(root, 'dist', url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
-  if (!file.startsWith(path.join(root, 'dist') + path.sep) || !fs.existsSync(file)) return fulfill(requestId, 404, 'missing', 'text/plain');
+  const file = path.resolve(dist, url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
+  if (!file.startsWith(dist + path.sep) || !fs.existsSync(file)) return fulfill(requestId, 404, 'missing', 'text/plain');
   return fulfill(requestId, 200, fs.readFileSync(file).toString(), mime[path.extname(file)] || 'text/plain');
 });
 events.set('Runtime.exceptionThrown', ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description || exceptionDetails.text));
@@ -339,6 +350,11 @@ try {
   }
   await selectOption('筛选渠道类型', 'OpenRouter');
   await waitFor("document.querySelectorAll('.provider-name').length === 1 && document.querySelector('.provider-name').textContent === 'OpenRouter'", '渠道类型筛选');
+  // 故意延迟返回保存前的渠道快照，验证保存时不会丢弃新的刷新。
+  bootstrapBlocked = true;
+  await evaluate("document.querySelector('.refresh-button').click()");
+  for (let i = 0; i < 50 && !resumeBootstrap; i++) await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(typeof resumeBootstrap, 'function', '发出保存前的刷新');
   await press('.provider-toolbar button', '添加渠道');
   await waitFor("!!document.querySelector('.n-drawer [aria-label=渠道名称]')", '新增渠道表单');
   await selectOption('渠道类型', 'OpenRouter');
@@ -346,6 +362,9 @@ try {
   await fill('.n-drawer [aria-label=渠道名称]', 'UI 新增渠道');
   await press('.n-drawer button', '保存');
   const row = "Array.from(document.querySelectorAll('.n-data-table-tbody tr')).find(row => row.textContent.includes('ui-created'))";
+  await waitFor("Array.from(document.querySelectorAll('.n-message')).some(el=>el.textContent.includes('已保存'))", '刷新未返回时保存成功');
+  bootstrapBlocked = false;
+  resumeBootstrap();
   await waitFor(`${row}?.textContent.includes('UI 新增渠道')`, '新增后列表刷新');
   await evaluate(`${row}.querySelector('[aria-label=编辑]').click()`);
   await waitFor("document.querySelector('.n-drawer [aria-label=渠道名称]')?.value === 'UI 新增渠道'", '编辑加载已保存的值');
@@ -445,6 +464,22 @@ try {
   await waitFor("document.querySelector('.settings-account-form').offsetWidth > 0", '账号标签');
   await noOverflow('320px 账号设置');
   console.log('8 个路由通过 320 / 390 / 1024 / 1280 / 1440px 布局和顶栏检查');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await navigate('渠道');
+  providers[1].models = [...providers[0].models, { id: 'extra', upstream: 'extra' }];
+  providers[0].health = { failures: 3, openUntil: Date.now() + 10000, lastError: 'upstream_error' };
+  keys[0].expiresAt = providers[0].health.openUntil;
+  await evaluate("document.querySelector('.refresh-button').click()");
+  const metric = label => `Array.from(document.querySelectorAll('.metric-strip dt')).find(el=>el.textContent.trim()===${JSON.stringify(label)})?.nextElementSibling?.firstChild?.textContent.trim()`;
+  await waitFor(`${metric('聚合模型总数')} === '3' && ${metric('熔断冷却中')} === '1'`, '模型去重，冷却计数更新');
+  providers[1].enabled = false;
+  await evaluate("document.querySelector('.refresh-button').click()");
+  await waitFor(`${metric('聚合模型总数')} === '2'`, '仅聚合已启用渠道');
+  await evaluate("(() => { const now=Date.now(); Date.now=()=>now+20000; document.dispatchEvent(new Event('visibilitychange')); })()");
+  await waitFor(`${metric('熔断冷却中')} === '0'`, '无需下发新数据即可刷新冷却计数');
+  await navigate('API Keys');
+  await waitFor(`${metric('有效密钥')} === '0'`, '无需下发新数据即可刷新过期密钥');
+  console.log('保存与刷新重叠、模型聚合、冷却和密钥到期检查通过');
   authenticated = false;
   await cdp('Page.reload', { ignoreCache: true });
   await waitFor("!!document.querySelector('.login-form')", '登录页面');
@@ -455,6 +490,14 @@ try {
   await evaluate("document.querySelector('.login-form button[type=submit]').click()");
   await waitFor("!!Array.from(document.querySelectorAll('.n-message')).find(message=>message.textContent.includes('测试密码错误'))", '登录错误使用 Message');
   await screenshot('ui-login-message');
+  initialized = false;
+  await cdp('Page.reload', { ignoreCache: true });
+  await waitFor("!!document.querySelector('[aria-label=初始化码]')", '首次设置要求初始化码');
+  await fill('input[name=password]', 'test-password');
+  assert.ok(await evaluate("document.querySelector('.login-form button[type=submit]').disabled"), '未输入初始化码不能提交');
+  await fill('[aria-label=初始化码]', 'test-setup-code');
+  await evaluate("document.querySelector('.login-form button[type=submit]').click()");
+  await waitFor("!!document.querySelector('.connection-bar')", '首次设置提交初始化码');
   assert.deepEqual(errors, [], '浏览器不应有运行错误或组件警告');
   console.log('浏览器检查通过：桌面、手机、抽屉、文档切换和示例生成；未启动服务或写入真实数据');
   console.log('截图保存在 reports/ui-*.png');

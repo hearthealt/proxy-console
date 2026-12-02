@@ -3,7 +3,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const base = (process.env.PROXY_TEST_BASE_URL || 'http://192.168.1.20:8790/v1').replace(/\/$/, '');
+let base;
+try {
+  const url = new URL(process.env.PROXY_TEST_BASE_URL || '');
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error();
+  base = url.href.replace(/\/+$/, '');
+} catch {
+  console.error('请显式设置 PROXY_TEST_BASE_URL 为受信任的 HTTP(S) Base URL（例如 http://127.0.0.1:8790/v1）');
+  process.exit(1);
+}
 const secret = process.env.PROXY_TEST_API_KEY;
 if (!secret) {
   console.error('请先设置 PROXY_TEST_API_KEY，使用页面生成的客户端密钥');
@@ -20,7 +28,7 @@ async function probe(model, stream = false, endpoint = base) {
   const item = { model, stream, endpoint, maxTokens, ok: false, status: null, durationMs: 0 };
   try {
     const response = await fetch(endpoint + '/chat/completions', {
-      method: 'POST', headers,
+      method: 'POST', headers, redirect: 'error',
       body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with just OK.' }], stream, max_tokens: maxTokens }),
       signal: AbortSignal.timeout(45000),
     });
@@ -68,7 +76,7 @@ async function probe(model, stream = false, endpoint = base) {
 }
 
 try {
-  const response = await fetch(base + '/models', { headers, signal: AbortSignal.timeout(10000) });
+  const response = await fetch(base + '/models', { headers, redirect: 'error', signal: AbortSignal.timeout(10000) });
   const body = await response.json();
   if (!response.ok || !Array.isArray(body.data)) {
     console.error(JSON.stringify({ endpoint: base, status: response.status, error: body.error?.message || '模型目录无效' }));

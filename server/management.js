@@ -1,5 +1,5 @@
 import { EventEmitter, once } from 'node:events';
-import { requireThat } from './errors.js';
+import { HttpError, requireThat } from './errors.js';
 import { hashPassword, verifyPassword, sessionId } from './security.js';
 import { Backups, encryptBackup } from './backups.js';
 
@@ -25,9 +25,13 @@ export function management({ store, metrics, gateway, adapters, sessions, login,
     }
     if (req.method === 'POST' && route === '/api/account/password') {
       const body = await readBody(req);
-      requireThat(verifyPassword(body.currentPassword, store.state.admin), '当前密码错误', 400);
+      const current = store.state.admin;
       requireThat(typeof body.password === 'string' && body.password.length >= 10 && body.password.length <= 256, '新密码需要 10–256 位');
-      store.transaction(() => { store.state.admin = hashPassword(body.password); });
+      requireThat(await verifyPassword(body.currentPassword, current), '当前密码错误', 400);
+      const replacement = await hashPassword(body.password);
+      if (!(sessions.get(sessionId(req))?.expires > Date.now())) throw new HttpError(401, '登录已失效，请重新登录', 'authentication_required');
+      requireThat(current.hash === store.state.admin?.hash, '管理密码已更改，请重试', 409);
+      store.transaction(() => { store.state.admin = replacement; });
       sessions.clear(); login(req, res);
       return sendJson(res, 200, { ok: true });
     }

@@ -2,20 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixture, request, channel, clientKey } from './helpers.js';
+import { setupToken, fixture, request, channel, clientKey } from './helpers.js';
 import { normalizeProvider, publicProvider, Store } from '../server/store.js';
 import { aggregate, filterRecords } from '../server/metrics.js';
 
 test('管理接口要求独立会话，首次设置仅允许本机', async t => {
   const { app } = fixture(t);
   assert.equal((await request(app, '/api/bootstrap')).statusCode, 401);
-  assert.equal((await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123' }, address: '192.168.1.2' })).statusCode, 403);
-  const setup = await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123' } });
+  assert.equal((await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123', setupToken }, address: '192.168.1.2' })).statusCode, 403);
+  const setup = await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123', setupToken } });
   assert.equal(setup.statusCode, 200);
   assert.match(setup.headers['set-cookie'], /HttpOnly; SameSite=Strict/);
   const cookie = setup.headers['set-cookie'].split(';')[0];
   assert.equal((await request(app, '/api/bootstrap', { headers: { cookie } })).statusCode, 200);
-  assert.equal((await request(app, '/api/setup', { method: 'POST', body: { password: 'another-password' } })).statusCode, 409);
+  assert.equal((await request(app, '/api/setup', { method: 'POST', body: { password: 'another-password', setupToken } })).statusCode, 409);
   await request(app, '/api/logout', { method: 'POST', headers: { cookie } });
   assert.equal((await request(app, '/api/bootstrap', { headers: { cookie } })).statusCode, 401);
   assert.equal((await request(app, '/api/login', { method: 'POST', body: { password: 'wrong' } })).statusCode, 401);
@@ -24,14 +24,14 @@ test('管理接口要求独立会话，首次设置仅允许本机', async t => 
 
 test('跨站管理请求和无效请求体被拒绝', async t => {
   const { app } = fixture(t);
-  assert.equal((await request(app, '/api/setup', { method: 'POST', headers: { origin: 'https://other.example' }, body: { password: 'test-password-123' } })).statusCode, 403);
+  assert.equal((await request(app, '/api/setup', { method: 'POST', headers: { origin: 'https://other.example' }, body: { password: 'test-password-123', setupToken } })).statusCode, 403);
   assert.equal((await request(app, '/api/setup', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' })).statusCode, 415);
   assert.equal((await request(app, '/api/setup', { method: 'POST', body: 'broken' })).statusCode, 400);
 });
 
 test('登录失败达到上限后限流', async t => {
   const { app } = fixture(t);
-  await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123' } });
+  await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123', setupToken } });
   for (let i = 0; i < 10; i++) assert.equal((await request(app, '/api/login', { method: 'POST', body: { password: 'wrong' } })).statusCode, 401);
   assert.equal((await request(app, '/api/login', { method: 'POST', body: { password: 'test-password-123' } })).statusCode, 429);
 });
@@ -109,7 +109,7 @@ test('短地址自动避开重名，可编辑且拒绝冲突或非法字符', t 
 test('已登录的管理界面可保存短地址，旧目录导入接口已移除', async t => {
   const { app, store } = fixture(t);
   const p = channel(store);
-  const setup = await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123' } });
+  const setup = await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123', setupToken } });
   const headers = { cookie: setup.headers['set-cookie'].split(';')[0] };
   assert.equal((await request(app, '/api/import', { method: 'POST', headers })).statusCode, 404);
   const edited = await request(app, '/api/providers/' + p.id, { method: 'PATCH', body: { slug: 'or' }, headers });

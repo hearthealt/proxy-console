@@ -13,7 +13,7 @@ import { useElementWidth } from '@/composables/useElementWidth'
 import type { Provider } from '@/types'
 
 const emit = defineEmits<{ edit: [Provider | null]; navigate: [string] }>()
-const { data, loading, pending } = useConsoleStore()
+const { data, now, loading, pending } = useConsoleStore()
 const { run, copyText, actionButton, deleteButton } = useTableActions()
 const search = ref(''), channelState = preference('channelState', 'all'), channelType = preference<string | null>('channelType', null)
 const stateOptions = [{ label: '全部状态', value: 'all' }, { label: '启用', value: 'enabled' }, { label: '停用', value: 'disabled' }]
@@ -23,8 +23,8 @@ const compact = computed(() => width.value > 0 && width.value < 680)
 const page = ref(1), pageSize = 12
 
 const enabledCount = computed(() => data.value.providers.filter(p => p.enabled).length)
-const totalModels = computed(() => data.value.providers.reduce((sum, p) => sum + p.models.length, 0))
-const isCooling = (p: Provider) => Boolean(p.health?.openUntil && p.health.openUntil > Date.now())
+const totalModels = computed(() => new Set(data.value.providers.filter(p => p.enabled).flatMap(p => p.models.map(m => m.id))).size)
+const isCooling = (p: Provider) => Boolean(p.health?.openUntil && p.health.openUntil > now.value)
 const coolingCount = computed(() => data.value.providers.filter(isCooling).length)
 const filteredProviders = computed(() => data.value.providers.filter(p => (
   (!search.value.trim() || (p.name + ' ' + p.slug).toLowerCase().includes(search.value.trim().toLowerCase())) &&

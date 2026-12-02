@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { HttpError, requireThat } from './errors.js';
-import { hashPassword, verifyPassword, isLoopback, sessionCookie, sessionId } from './security.js';
+import { hashPassword, verifyPassword, verifySetupToken, isLoopback, sessionCookie, sessionId } from './security.js';
 import { providerDefaults, publicProvider } from './store.js';
 import { definitions } from './providers/config.js';
 import { management } from './management.js';
@@ -28,8 +28,10 @@ async function readBody(req, limit = 2 * 1024 * 1024) {
   return json;
 }
 
-export function createApp({ store, metrics, gateway, adapters, dist }) {
+export function createApp({ store, metrics, gateway, adapters, dist, setupToken, queryMetrics = (method, params) => metrics[method](params) }) {
   const sessions = new Map(), failures = new Map();
+  let verifying = 0, settingUp = false;
+  const canSetup = req => Boolean(setupToken && isLoopback(req.socket?.remoteAddress));
   const session = req => {
     const id = sessionId(req), item = sessions.get(id);
     if (item && item.expires > Date.now()) return true;
@@ -111,25 +113,36 @@ export function createApp({ store, metrics, gateway, adapters, dist }) {
         const origin = req.headers.origin;
         requireThat(!origin || new URL(origin).host === req.headers.host, '管理接口不接受跨站请求', 403);
         requireThat(req.headers['sec-fetch-site'] !== 'cross-site', '管理接口不接受跨站请求', 403);
-        if (req.method === 'GET' && pathname === '/api/session') return sendJson(res, 200, { initialized: Boolean(store.state.admin), authenticated: session(req), canSetup: isLoopback(req.socket?.remoteAddress) });
+        if (req.method === 'GET' && pathname === '/api/session') return sendJson(res, 200, { initialized: Boolean(store.state.admin), authenticated: session(req), canSetup: canSetup(req) });
         if (req.method === 'POST' && (pathname === '/api/setup' || pathname === '/api/login')) {
           const ip = req.socket?.remoteAddress || 'unknown';
-          const now = Date.now();
-          for (const [address, entry] of failures) if (entry.until <= now) failures.delete(address);
-          requireThat((failures.get(ip)?.count || 0) < 10, '登录尝试过多，请 15 分钟后重试', 429);
-          const body = await readBody(req);
+          const body = await readBody(req, 4096);
           requireThat(typeof body.password === 'string' && body.password.length <= 256, '请输入有效密码');
           if (pathname === '/api/setup') {
-            requireThat(isLoopback(ip), '首次设置请在本机打开页面', 403);
-            requireThat(!store.state.admin, '管理员密码已设置', 409);
+            requireThat(!store.state.admin && !settingUp, '管理员密码已设置或正在设置', 409);
+            requireThat(canSetup(req), '首次设置请在本机打开页面', 403);
+            requireThat(verifySetupToken(body.setupToken, setupToken), '初始化码不正确，请查看本机服务终端', 403);
             requireThat(body.password.length >= 10, '密码至少 10 位');
-            store.transaction(() => { store.state.admin = hashPassword(body.password); });
+            settingUp = true;
+            try {
+              const admin = await hashPassword(body.password);
+              store.transaction(() => { store.state.admin = admin; });
+              setupToken = undefined;
+            } finally { settingUp = false; }
           } else {
-            const previous = failures.get(ip);
-            failures.set(ip, { count: (previous?.count || 0) + 1, until: previous?.until || now + 900000 });
-            requireThat(verifyPassword(body.password, store.state.admin), '密码错误', 401);
+            const now = Date.now(), admin = store.state.admin;
+            for (const [address, entry] of failures) if (entry.until <= now) failures.delete(address);
+            const attempt = failures.get(ip) || { count: 0, until: now + 900000 };
+            requireThat(attempt.count < 10, '登录尝试过多，请 15 分钟后重试', 429);
+            requireThat(verifying < 8, '登录请求过多，请稍后重试', 429);
+            attempt.count++;
+            failures.set(ip, attempt);
+            verifying++;
+            try {
+              requireThat(await verifyPassword(body.password, admin) && admin.hash === store.state.admin?.hash, '密码错误', 401);
+              if (failures.get(ip) === attempt) failures.delete(ip);
+            } finally { verifying--; }
           }
-          failures.delete(ip);
           login(req, res);
           return sendJson(res, 200, { ok: true });
         }
@@ -181,7 +194,9 @@ export function createApp({ store, metrics, gateway, adapters, dist }) {
           }
         }
         if (req.method === 'GET' && (pathname === '/api/stats' || pathname === '/api/requests')) {
-          return sendJson(res, 200, pathname === '/api/stats' ? metrics.stats(url.searchParams) : metrics.list(url.searchParams));
+          const result = await queryMetrics(pathname === '/api/stats' ? 'stats' : 'list', url.searchParams);
+          if (!res.destroyed) return sendJson(res, 200, result);
+          return;
         }
         throw new HttpError(404, '接口不存在');
       }

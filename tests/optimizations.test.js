@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { fixture, request, channel, clientKey, completion, sse, FakeResponse } from './helpers.js';
+import { setupToken, fixture, request, channel, clientKey, completion, sse, FakeResponse } from './helpers.js';
 import { sendJson } from '../server/app.js';
 import { Store } from '../server/store.js';
 import { Metrics, summarize, aggregate } from '../server/metrics.js';
@@ -16,7 +16,7 @@ import { periods } from '../server/database.js';
 
 const chat = { model: 'openrouter/free', messages: [{ role: 'user', content: 'fixture prompt' }] };
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
-async function admin(app) { const response = await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123' } }); return { cookie: response.headers['set-cookie'].split(';')[0] }; }
+async function admin(app) { const response = await request(app, '/api/setup', { method: 'POST', body: { password: 'test-password-123', setupToken } }); return { cookie: response.headers['set-cookie'].split(';')[0] }; }
 
 test('读取请求体后重新鉴权，旧对象不能绕过停用、删除和权限修改', async t => {
   let calls = 0;
