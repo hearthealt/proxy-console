@@ -1,4 +1,4 @@
-export type ProviderType = 'workbuddy' | 'openrouter'
+export type ProviderType = 'workbuddy' | 'openrouter' | 'zai'
 export interface ModelMapping { id: string; upstream: string }
 export interface Provider {
   id: string; slug: string; name: string; type: ProviderType; enabled: boolean; priority: number
@@ -48,6 +48,6 @@ export interface UsageRecord {
   source?: string; attempts?: { providerId: string; providerName: string; durationMs: number; status: number; errorCode?: string }[]
 }
 export interface Bootstrap {
-  providers: Provider[]; keys: ApiKey[]; types: { type: ProviderType; label: string; defaults: Provider; capabilities?: { discover: boolean; refresh: boolean } }[]
+  providers: Provider[]; keys: ApiKey[]; types: { type: ProviderType; label: string; defaults: Provider; baseUrlOptions?: { label: string; value: string; defaultModel?: string }[]; capabilities?: { discover: boolean; refresh: boolean } }[]
 }
 export interface Probe { providerId: string; model: string; ts: number; ok: boolean; status: number; firstTokenMs: number | null; durationMs: number; errorCode: string | null; upstreamModel?: string }

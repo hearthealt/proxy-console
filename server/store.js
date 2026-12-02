@@ -49,7 +49,7 @@ export function providerDefaults(type) {
 
 export function normalizeProvider(input, previous) {
   const type = previous?.type || input.type;
-  requireThat(Object.hasOwn(definitions, type), '仅支持 WorkBuddy 和 OpenRouter');
+  requireThat(Object.hasOwn(definitions, type), '不支持的渠道类型');
   const definition = definitions[type];
   const p = { ...providerDefaults(type), ...previous };
   if (Object.hasOwn(input, 'slug')) {
@@ -100,7 +100,7 @@ export function normalizeProvider(input, previous) {
     return { id, upstream };
   });
   requireThat(new Set(p.models.map(m => m.id)).size === p.models.length, '模型 ID 不能重复');
-  definition.validate?.(p, input);
+  definition.validate?.(p, input, previous);
   return p;
 }
 

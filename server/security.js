@@ -24,10 +24,11 @@ export function verifySetupToken(value, expected) {
 
 export const isLoopback = (ip = '') => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip);
 
-export function sessionCookie(value, secure = false) {
-  return `pc_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${value ? 28800 : 0}${secure ? '; Secure' : ''}`;
+export function sessionCookie(value, maxAge, secure = false) {
+  return `pc_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 }
 
-export function sessionId(req) {
-  return (req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith('pc_session='))?.slice(11);
+export function sessionToken(req) {
+  const value = (req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith('pc_session='))?.slice(11);
+  return /^[a-zA-Z0-9_-]{43}$/.test(value) ? value : undefined;
 }

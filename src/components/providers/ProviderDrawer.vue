@@ -13,9 +13,41 @@ const emit = defineEmits<{ 'update:show': [boolean]; saved: [] }>()
 const message = useMessage(), form = ref<Provider>({ id: '', slug: '', name: '', type: 'workbuddy', enabled: false, priority: 10, baseUrl: '', proxy: '', timeoutMs: 600000, models: [] }), busy = ref(false)
 const typeOptions = computed(() => props.types.map(t => ({ label: t.label, value: t.type })))
 const activeTab = ref('connection')
-const capabilities = computed(() => props.types.find(t => t.type === form.value.type)?.capabilities)
+const definition = computed(() => props.types.find(t => t.type === form.value.type))
+const capabilities = computed(() => definition.value?.capabilities)
+const baseUrlOptions = computed(() => definition.value?.baseUrlOptions)
+const inlineCredentials = computed(() => form.value.type === 'zai')
+const zaiKeyRequired = computed(() => {
+  if (!props.provider) return true
+  if (!form.value.apiKeySet) return form.value.enabled
+  return new URL(props.provider.baseUrl).origin !== new URL(form.value.baseUrl).origin
+})
 const activeCredentialForm = computed(() => providerForms[form.value.type])
+const catalog = ref<string[]>([]), selectedModels = ref<string[]>([])
+const catalogOptions = computed(() => {
+  const mapped = new Set(form.value.models.flatMap(model => [model.id.trim(), model.upstream.trim()]))
+  return catalog.value.filter(id => !mapped.has(id)).map(id => ({ value: id, label: id }))
+})
+const catalogConnectionDirty = computed(() => !!props.provider && (
+  form.value.baseUrl !== props.provider.baseUrl || form.value.proxy !== props.provider.proxy || !!form.value.apiKey?.trim()
+))
+function clearCatalog() { catalog.value = []; selectedModels.value = [] }
+watch(() => [form.value.baseUrl, form.value.proxy, form.value.apiKey], clearCatalog)
 const { markSaved, requestClose, dirty } = useUnsaved(() => JSON.stringify(form.value), () => busy.value, () => emit('update:show', false))
+function updateBaseUrl(value: string) {
+  if (!props.provider) {
+    const defaultMapping = (baseUrl: string) => {
+      const id = baseUrlOptions.value?.find(option => option.value === baseUrl)?.defaultModel
+      return id ? { id, upstream: id } : definition.value?.defaults.models[0]
+    }
+    const oldDefault = defaultMapping(form.value.baseUrl), nextDefault = defaultMapping(value)
+    const [current] = form.value.models
+    if (oldDefault && nextDefault && form.value.models.length === 1 && current.id === oldDefault.id && current.upstream === oldDefault.upstream) {
+      form.value.models = [{ ...nextDefault }]
+    }
+  }
+  form.value.baseUrl = value
+}
 function reset(type: ProviderType) {
   const defaults = props.types.find(t => t.type === type)?.defaults
   if (defaults) form.value = { ...JSON.parse(JSON.stringify(defaults)), id: '', accessToken: '', refreshToken: '', apiKey: '' }
@@ -23,12 +55,18 @@ function reset(type: ProviderType) {
 watch(() => props.show, value => {
   if (!value) return
   activeTab.value = 'connection'
+  clearCatalog()
   if (props.provider) form.value = { ...JSON.parse(JSON.stringify(props.provider)), accessToken: '', refreshToken: '', apiKey: '' }
   else reset('workbuddy')
   markSaved()
 }, { immediate: true })
 async function save() {
   if (!form.value || busy.value) return
+  if (inlineCredentials.value && zaiKeyRequired.value && !form.value.apiKey?.trim()) {
+    activeTab.value = 'connection'
+    message.error('请填写对应平台的 API Key')
+    return
+  }
   busy.value = true
   try {
     const payload: Partial<Provider> = JSON.parse(JSON.stringify(form.value))
@@ -53,15 +91,35 @@ async function refreshToken() {
   finally { busy.value = false }
 }
 async function loadModels() {
-  if (!props.provider || !form.value) return
+  if (!props.provider || busy.value) return
+  if (form.value.type === 'zai' && catalogConnectionDirty.value) {
+    message.warning('请先保存连接设置，再获取模型')
+    return
+  }
+  clearCatalog()
   busy.value = true
   try {
     const result = await discoverModels(props.provider.id)
+    if (form.value.type === 'zai') {
+      catalog.value = result.models
+      if (!catalog.value.length) message.info('未找到可导入的模型，可手动添加模型 ID')
+      else if (!catalogOptions.value.length) message.info(`目录中的 ${catalog.value.length} 个模型均已配置`)
+      return
+    }
     const seen = new Set(form.value.models.map(m => m.id))
     for (const id of result.models) if (!seen.has(id)) form.value.models.push({ id, upstream: id })
     message.success('已获取，保存后生效')
   } catch (e) { message.error((e as Error).message) }
   finally { busy.value = false }
+}
+function importModels() {
+  const available = new Set(catalogOptions.value.map(option => option.value))
+  const ids = selectedModels.value.filter(id => available.has(id))
+  if (!ids.length) return
+  if (form.value.models.length + ids.length > 500) { message.warning('最多配置 500 个模型映射'); return }
+  form.value.models.push(...ids.map(id => ({ id, upstream: id })))
+  selectedModels.value = []
+  message.success('已添加，保存后生效')
 }
 </script>
 
@@ -74,7 +132,7 @@ async function loadModels() {
             <div class="form-grid">
               <n-form-item>
                 <template #label>名称<span class="required-mark">*</span></template>
-                <n-input v-model:value="form.name" :maxlength="80" placeholder="如 主力 WorkBuddy" :input-props="{ autocomplete: 'off', 'aria-label': '渠道名称', 'aria-required': true }" />
+                <n-input v-model:value="form.name" :maxlength="80" placeholder="如 主力渠道" :input-props="{ autocomplete: 'off', 'aria-label': '渠道名称', 'aria-required': true }" />
               </n-form-item>
               <n-form-item>
                 <template #label>类型<span class="required-mark">*</span></template>
@@ -85,8 +143,10 @@ async function loadModels() {
               </n-form-item>
               <n-form-item class="span-2">
                 <template #label>上游地址<span class="required-mark">*</span></template>
-                <n-input v-model:value="form.baseUrl" placeholder="如 https://api.example.com/v1" :input-props="{ autocomplete: 'off', 'aria-label': '上游地址', 'aria-required': true }" />
+                <n-select v-if="baseUrlOptions" :value="form.baseUrl" :options="baseUrlOptions" placeholder="选择 API 入口" aria-label="上游地址" aria-required="true" @update:value="updateBaseUrl" />
+                <n-input v-else v-model:value="form.baseUrl" placeholder="如 https://api.example.com/v1" :input-props="{ autocomplete: 'off', 'aria-label': '上游地址', 'aria-required': true }" />
               </n-form-item>
+              <component v-if="inlineCredentials" :is="activeCredentialForm" :form="form" :key-required="zaiKeyRequired" />
               <n-form-item label="出站代理" class="span-2">
                 <n-input v-model:value="form.proxy" placeholder="可选，如 http://127.0.0.1:7890" :input-props="{ autocomplete: 'off' }" />
               </n-form-item>
@@ -106,7 +166,7 @@ async function loadModels() {
               <n-form-item label="冷却时间（ms）"><n-input-number v-model:value="form.cooldownMs" :min="1000" :max="3600000" placeholder="熔断冷却持续毫秒数" :input-props="{ autocomplete: 'off' }" /></n-form-item>
             </div>
           </n-tab-pane>
-          <n-tab-pane name="credentials" tab="凭据" display-directive="show">
+          <n-tab-pane v-if="!inlineCredentials" name="credentials" tab="凭据" display-directive="show">
             <component :is="activeCredentialForm" :form="form" />
             <div v-if="capabilities?.refresh && provider" class="credential-status">
               <span>到期 {{ date(form.expiresAt) }}</span><span>续期 {{ date(form.lastRefreshAt) }}</span>
@@ -126,7 +186,12 @@ async function loadModels() {
               </n-table>
               <div class="row-actions">
                 <n-button size="small" secondary @click="form.models.push({ id: '', upstream: '' })"><template #icon><n-icon :component="Plus" /></template>添加模型</n-button>
-                <n-button v-if="capabilities?.discover && provider" size="small" :loading="busy" @click="loadModels">获取免费模型</n-button>
+                <n-button v-if="capabilities?.discover && provider" size="small" :loading="busy" @click="loadModels">{{ form.type === 'openrouter' ? '获取免费模型' : '获取模型' }}</n-button>
+              </div>
+              <div v-if="catalogOptions.length" class="row-actions model-catalog">
+                <n-select v-model:value="selectedModels" :options="catalogOptions" multiple filterable size="small"
+                  placeholder="选择要导入的模型" aria-label="选择要导入的模型" />
+                <n-button size="small" :disabled="!selectedModels.length" @click="importModels">添加所选</n-button>
               </div>
             </div>
           </n-tab-pane>
