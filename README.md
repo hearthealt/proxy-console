@@ -1,0 +1,142 @@
+# 模型驿站
+
+Vue 3 + Naive UI 管理页，支持 WorkBuddy、OpenRouter 渠道、API Key、用量统计和请求记录。
+
+模型检测支持单个或批量测试；在线调试可选择密钥、渠道和模型。设置中提供加密备份、恢复预览、自动备份、密码修改与会话撤销。
+
+页面内的「使用文档」可选择服务地址、渠道和模型，复制 cURL、PowerShell、Python、JavaScript 示例，并切换流式响应。可直接访问 `/#docs`。文档不会保存或填入真实密钥。
+
+自动刷新每 15 秒静默更新数据，不显示加载动画或错误提示；编辑表单、查看明细或操作控件时暂停。手动刷新保留加载与错误反馈。
+
+操作成功和失败统一使用 Naive UI Message 提示；渠道、API Keys 和请求表格的操作列固定在右侧，支持小屏横向滚动。
+
+请求详情记录输入、输出、推理、缓存读写、音频、预测 Token、费用、结束原因和参数元数据。字段仅按上游实际返回记录，未提供的值不按零展示，旧记录不能补算。`client_disconnected`（499）表示结束标记前客户端断开；正常收到 `[DONE]` 后关闭不会归为此错误。
+
+本目录可独立部署。已导入的凭据、模型和代理配置保存在 `data/state.json`，运行时不读取父目录；不要删除或公开数据目录。
+
+## 运行
+
+要求 Node.js 22.12 及以上。首次安装和构建：
+
+```powershell
+npm ci
+npm run build
+npm start
+```
+
+页面和接口共用 `http://127.0.0.1:8790`。首次访问在本机设置管理密码；监听地址和端口可在 `.env` 中配置，示例见 `.env.example`。
+
+日常启动只需 `npm start`。修改后端代码后需自行重启新项目服务，修改前端代码后需重新构建。
+
+## 客户端地址
+
+| 用途 | Base URL |
+| --- | --- |
+| 统一入口 | `http://127.0.0.1:8790/v1` |
+| WorkBuddy | `http://127.0.0.1:8790/p/workbuddy/v1` |
+| OpenRouter | `http://127.0.0.1:8790/p/openrouter/v1` |
+
+渠道的「地址标识」可编辑。同类型新增渠道自动使用 `workbuddy-2`、`openrouter-2` 等标识；以页面复制的地址为准。旧 UUID 地址继续兼容，内部 ID 不变。
+
+客户端使用页面生成的 API Key，不能使用管理密码或上游凭据。渠道权限、启停、过期时间、请求配额和限流对所有地址生效。短地址用于 API 调用，不能作为管理页面打开。
+
+请求接口为 `POST /v1/chat/completions`，模型接口为 `GET /v1/models`；渠道地址后追加相同的接口路径。统一入口遇到相同模型时按优先级选择渠道，数值越小越优先。
+
+
+## Codex 和 Claude Code
+
+| 客户端 | Base URL（默认端口） | 请求端点 |
+| --- | --- | --- |
+| Codex | `http://127.0.0.1:8790/v1` | `POST /v1/responses` |
+| Claude Code | `http://127.0.0.1:8790`（不加 `/v1`） | `POST /v1/messages`、`POST /v1/messages/count_tokens` |
+
+指定渠道时在 Base URL 中加 `/p/<地址标识>`：例如 Codex 用 `/p/workbuddy/v1`，Claude Code 用 `/p/workbuddy`。模型填写页面列出的**模型 ID**，密钥使用管理页生成的**客户端 API Key**，不要填上游账号凭据。
+
+Codex `~/.codex/config.toml`（顶层配置放在第一个 `[表名]` 之前）：
+
+```toml
+model = "你的模型ID"
+model_provider = "model_station"
+web_search = "disabled"
+
+[model_providers.model_station]
+name = "模型驿站"
+base_url = "http://127.0.0.1:8790/v1"
+env_key = "MODEL_STATION_API_KEY"
+wire_api = "responses"
+supports_websockets = false
+```
+
+PowerShell：
+
+```powershell
+# Codex（在同一个 PowerShell 里启动）
+$env:MODEL_STATION_API_KEY = '你的客户端密钥'
+codex
+
+# Claude Code
+$env:ANTHROPIC_BASE_URL = 'http://127.0.0.1:8790'
+$env:ANTHROPIC_AUTH_TOKEN = '你的客户端密钥'
+$env:ANTHROPIC_MODEL = '你的模型ID'
+claude
+```
+
+两个端点都支持流式和非流式文本、函数工具和工具结果；Responses 支持命名空间和以文本为输入的自定义工具；Messages 支持 Claude Code 会话中的系统文本和客户端工具增减。工具能否正常执行取决于上游模型是否支持工具调用。暂不支持图像、上游托管工具或服务端会话续接。`count_tokens` 是本地估算，不访问上游、不扣配额，也不作为计费用量。
+
+Codex 声明可选的 `web_search` 时，代理会忽略它并继续处理文本和本地工具，不会实际联网搜索。显式要求运行托管 `web_search` 的请求仍会返回错误。
+
+Claude Code 请求被 WorkBuddy 以 HTTP 400 拒绝且尚未开始输出时，代理会对符合条件的请求最多兼容重试一次：将偏高的输出上限降到 2048，或把会话内系统文本合并到开头；如果上游给出了可识别的原因，则按类别调整。请求记录保存协议、固定诊断类别、响应格式、可识别的业务错误码，以及 Claude 请求在 WorkBuddy 被拒绝时的长度、角色计数和工具数量，不保存上游错误原文或请求内容。这类参数错误不会使整个渠道进入冷却。
+
+如果仍返回 405，检查是否把完整接口路径填成了 Base URL、是否从反向代理发起了重定向，以及运行的是否是新版服务。
+
+## 数据与目录
+
+- `server/providers/workbuddy/`：WorkBuddy 配置、请求头、Token 续期和转发。
+- `server/providers/openrouter/`：OpenRouter 配置、免费模型目录和自动切换。
+- `src/providers/`：各渠道独立的配置表单。
+- `data/state.json`：管理密码哈希、渠道凭据、客户端密钥哈希及权限。
+- `data/usage.sqlite`：请求记录、累计计数、周期配额和模型检测结果；配置与用量分开保存，转发请求不重写配置文件。
+- `data/usage.ndjson`：历史日志在新版本正常启动时自动迁入 SQLite，仅迁移一次，原文件保留；不合并旧项目统计。
+- `data/backups/`：加密配置备份，包含渠道凭据、客户端密钥哈希及当前周期配额，不包含对话内容、请求历史或管理员密码。
+- `data/backup-key.json`：自动备份使用的本地派生密钥；导入到其他环境时仍需输入备份密码。
+
+前端按职责组织，使用 `@/` 引用 `src/`：
+
+```text
+src/
+  api/          # 按业务拆分的请求接口
+  assets/       # 图标、全局样式和主题
+  components/   # 按业务复用的表单、抽屉和筛选组件
+  composables/  # 提示、表格操作和未保存提醒
+  layouts/      # 导航、刷新与页面容器
+  providers/    # WorkBuddy、OpenRouter 独立配置表单
+  router/       # 页面路由和导航定义
+  store/        # 管理状态、登录状态和界面偏好
+  types/        # 公共类型
+  utils/        # 格式化、复制、下载和示例生成
+  views/        # 渠道、密钥、统计、请求、检测、调试、文档、设置
+```
+
+统一入口可在输出开始前按优先级切换同模型渠道；指定渠道地址只使用该渠道。连续失败达到阈值后进入冷却，页面可重置。超时分别控制响应头、首字、流式空闲与请求总时长。
+
+密钥支持模型白名单、并发限制及每日 / 每月请求、Token、费用额度。周期按北京时间计算；请求额度在转发前扣除，Token / 费用在结束后结算，单次请求可能超额。启用 Token / 费用限额时逐次调用；上游缺少对应数据后暂停后续调用。统计只汇总已知值，客户端断开单独计数。
+
+编辑密钥可选择「轮换密钥」：旧密钥立即失效，新密钥仅显示一次，渠道权限、配额和已用额度保留。恢复较早的配置备份时，已有密钥会保留最近一次轮换结果，避免旧密钥重新生效。
+
+每个接口响应都带 `X-Request-Id`，对话请求可在「更多筛选」中按这个 ID 查找，也可按客户端、在线调试、模型检测区分来源。详情支持复制 ID，CSV 使用同一套筛选条件。历史时间筛选的趋势图按所选结束时间展示，长时间范围自动调整粒度。
+
+旧根目录和旧 `openrouter-proxy` 不属于新项目依赖。保留本目录及数据目录即可运行；现有服务由使用者自行管理。
+
+## 构建与验证
+
+修改完成后运行适当测试、类型检查与生产构建。使用隔离数据与模拟上游完成验证，不启停服务。浏览器验证同时覆盖渠道状态开关与筛选下拉框、新增页面、密钥轮换、调试流与窄屏筛选。
+
+```powershell
+npm test
+npm run check
+npm run build
+```
+
+测试直接调用处理函数并模拟上游，不监听端口，不启停服务，不消耗真实上游额度。
+
+可选浏览器验证：`node scripts/check-ui.mjs`。使用本机 Chrome 或 Edge，通过调试管道和内存模拟请求验证界面，不启动网页服务、不监听端口；截图写入 `reports/`。浏览器路径可用 `UI_BROWSER_PATH` 指定。

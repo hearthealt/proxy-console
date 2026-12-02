@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>模型驿站</title>
+  <rect width="64" height="64" rx="16" fill="#196b62"/>
+  <path d="M15 27 32 16l17 11M23 46V32a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v14" fill="none" stroke="#f7fcf9" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M14 39h15a6 6 0 0 1 6 6v3M36 39h14m-4-4 4 4-4 4" fill="none" stroke="#b0e1ca" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

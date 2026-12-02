@@ -1,0 +1,45 @@
+<script setup lang="ts">
+import { defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { NSpin, NForm, NFormItem, NInput, NButton, useMessage } from 'naive-ui'
+import { useSessionStore } from '@/store/session'
+import brandMark from '@/assets/icons/model-station.svg'
+
+const Console = defineAsyncComponent(() => import('@/layouts/ConsoleLayout.vue'))
+const message = useMessage()
+const session = useSessionStore()
+const { ready, authenticated, initialized, canSetup, busy, connectionFailed } = session
+const password = ref('')
+async function loadSession() {
+  try {
+    await session.loadSession()
+    if (!initialized.value && !canSetup.value) message.warning('首次设置请在本机打开')
+  } catch (e) { message.error((e as Error).message) }
+}
+async function login() {
+  if (!password.value || busy.value) return
+  try {
+    await session.login(password.value)
+    password.value = ''
+    message.success('已登录')
+  } catch (e) { message.error((e as Error).message) }
+}
+function expired() { session.clearSession(); password.value = '' }
+onMounted(() => { loadSession(); window.addEventListener('session-expired', expired) })
+onUnmounted(() => window.removeEventListener('session-expired', expired))
+</script>
+
+<template>
+  <div v-if="!ready" class="loading"><n-spin size="small" /></div>
+  <Console v-else-if="authenticated" @logout="authenticated = false" />
+  <main v-else class="login-screen">
+    <n-form class="login-form" :show-feedback="false" :model="{ password }" autocomplete="on" @submit.prevent="login">
+      <div class="brand"><img class="brand-mark" :src="brandMark" alt="" width="30" height="30" /><span>模型驿站</span></div>
+      <input class="visually-hidden" type="text" name="username" autocomplete="username" value="admin" readonly tabindex="-1" aria-label="管理员账号" />
+      <n-form-item label="管理密码">
+        <n-input v-model:value="password" type="password" show-password-on="click" :placeholder="initialized ? '输入密码' : '至少 10 位'" :input-props="{ name: 'password', autocomplete: initialized ? 'current-password' : 'new-password', 'aria-label': '管理密码' }" @keydown.enter.prevent="login" />
+      </n-form-item>
+      <n-button block type="primary" attr-type="submit" :loading="busy" :disabled="!password || (!initialized && !canSetup)">{{ initialized ? '登录' : '设置密码' }}</n-button>
+      <n-button v-if="connectionFailed" text @click="loadSession">重新连接</n-button>
+    </n-form>
+  </main>
+</template>
