@@ -13,10 +13,10 @@ function modelEndpoint(path, page) {
 }
 
 export class CloudflareAdapter {
-  constructor(transport) { this.transport = transport; }
+  constructor(transport) { this.transport = transport; this.lastCatalogItems = []; }
 
   async models(p, signal) {
-    const path = accountPath(p), ids = new Set();
+    const path = accountPath(p), ids = new Set(), rawItems = [];
     try {
       for (let page = 1; page <= pageLimit && ids.size < catalogLimit; page++) {
         signal.throwIfAborted();
@@ -32,7 +32,10 @@ export class CloudflareAdapter {
         if (json?.success !== true || !Array.isArray(json.result)) throw new HttpError(502, 'Cloudflare 未返回有效的模型目录', 'upstream_error');
         const items = json.result;
         for (const item of items) {
-          if (isModelId(item?.name) && item?.task?.name === textTask) ids.add(item.name);
+          if (isModelId(item?.name) && item?.task?.name === textTask) {
+            ids.add(item.name);
+            rawItems.push(item);
+          }
         }
         const info = json.result_info;
         const totalPages = info?.total_pages;
@@ -41,6 +44,7 @@ export class CloudflareAdapter {
         if (!items.length || (Number.isSafeInteger(totalPages) ? page >= totalPages
           : Number.isSafeInteger(totalCount) ? page * perPage >= totalCount : items.length < perPage)) break;
       }
+      this.lastCatalogItems = rawItems;
       return [...ids].slice(0, catalogLimit);
     } catch (error) {
       if (signal.aborted) throw new HttpError(504, '获取 Cloudflare 模型目录超时', 'upstream_timeout');

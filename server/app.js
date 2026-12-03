@@ -147,17 +147,27 @@ export function createApp({ store, metrics, gateway, adapters, dist, setupToken,
           return sendJson(res, 200, { ok: true });
         }
         if (req.method === 'GET' && pathname === '/api/bootstrap') return sendJson(res, 200, {
-          providers: store.state.providers.map(p => ({ ...publicProvider(p), health: gateway.channelHealth(p.id) })), keys: store.state.keys.map(k => ({ ...store.publicKey(k), active: gateway.active.get(k.id) || 0 })),
+          providers: store.state.providers.map(p => {
+            const quota = gateway.quotas?.summary(p);
+            return { ...publicProvider(p), health: gateway.channelHealth(p.id), ...(quota ? { quota } : {}) };
+          }),
+          keys: store.state.keys.map(k => ({ ...store.publicKey(k), active: gateway.active.get(k.id) || 0 })),
           types: Object.entries(definitions).map(([type, d]) => ({ type, label: d.label, capabilities: d.capabilities, baseUrlOptions: d.baseUrlOptions, defaults: publicProvider(providerDefaults(type)) })),
         });
         if (req.method === 'POST' && pathname === '/api/providers') return sendJson(res, 201, store.putProvider(await readAdminBody(req)));
-        const providerRoute = pathname.match(/^\/api\/providers\/([a-zA-Z0-9-]+)(?:\/(models|refresh|reset))?$/);
+        const providerRoute = pathname.match(/^\/api\/providers\/([a-zA-Z0-9-]+)(?:\/(models|refresh|reset|quota))?$/);
         if (providerRoute) {
           const p = store.provider(providerRoute[1]);
           if (req.method === 'POST' && providerRoute[2] === 'models') {
             requireThat(definitions[p.type].capabilities.discover && adapters[p.type]?.models, '该渠道不支持拉取模型');
             const models = await adapters[p.type].models(structuredClone(p), AbortSignal.timeout(20000), true);
+            if (p.type === 'cloudflare' && adapters.cloudflare?.lastCatalogItems) gateway.quotas?.learnCloudflarePricing(adapters.cloudflare.lastCatalogItems);
             return sendJson(res, 200, { models });
+          }
+          if (req.method === 'POST' && providerRoute[2] === 'quota') {
+            requireThat(definitions[p.type].capabilities.quota && gateway.quotas, '该渠道不支持套餐与配额检测');
+            const quota = await gateway.quotas.inspect(structuredClone(p), adapters, AbortSignal.timeout(15000));
+            return sendJson(res, 200, { quota });
           }
           if (req.method === 'POST' && providerRoute[2] === 'refresh') {
             requireThat(definitions[p.type].capabilities.refresh && adapters[p.type]?.refresh, '该渠道不支持续期');

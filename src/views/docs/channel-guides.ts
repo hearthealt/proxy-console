@@ -83,7 +83,10 @@ export const channelGuides: Record<ProviderType, Guide> = {
         ],
       },
     ],
-    fields: [{ name: '上游 API Key', required: true, description: '在本站「添加渠道 → 智谱 / Z.ai → 连接」选择对应入口并粘贴 Key。仅在套餐条款允许当前接入方式时使用 Coding Plan，否则用标准 API。' }],
+    fields: [
+      { name: '上游 API Key', required: true, description: '在本站「添加渠道 → 智谱 / Z.ai → 连接」选择对应入口并粘贴 Key。仅在套餐条款允许当前接入方式时使用 Coding Plan，否则用标准 API。' },
+      { name: 'Coding Plan 套餐规格', required: false, description: '可手动选 Lite / Pro / Max。本站只估算经本站调用的积分；滚动近 7 天不等于官方订阅周。套餐与实际余量请在上游控制台查看。' },
+    ],
     modelSteps: [
       '保存密钥后，打开「编辑渠道 → 模型 → 获取模型」，勾选后点「添加所选」，再保存。',
       '如果入口不返回目录，到所用平台或套餐的模型文档复制准确的模型 ID，手动填到「上游模型」。开放平台的模型不一定属于 Coding Plan。',
@@ -96,7 +99,7 @@ export const channelGuides: Record<ProviderType, Guide> = {
   },
   cloudflare: {
     label: 'Cloudflare Workers AI',
-    credentialNotice: '只想免费使用，请在 Cloudflare 确认账号是 Workers Free。每天 10,000 Neurons，00:00 UTC 重置；Workers Paid 超额可能计费，本站无法识别套餐。',
+    credentialNotice: '只想免费使用，请在 Cloudflare 确认账号是 Workers Free。每天 10,000 Neurons，00:00 UTC（北京时间 08:00）重置。「免费额度保护」是本站拦截，不能替代套餐确认。',
     credentialFlows: [{
       links: [
         { label: '打开 Cloudflare Workers AI', href: 'https://dash.cloudflare.com/?to=/:account/ai/workers-ai' },
@@ -105,13 +108,14 @@ export const channelGuides: Record<ProviderType, Guide> = {
       ],
       steps: [
         '登录 Cloudflare，选择账号，打开「Workers AI → Use REST API」。',
-        '点「Create a Workers AI API Token」，确认目标账号，创建并复制 API Token。手动创建令牌时，给该账号的 Workers AI Read 和 Edit 权限。',
+        '点「Create a Workers AI API Token」，确认目标账号，创建并复制 API Token。手动创建令牌时，给该账号的 Workers AI Read 和 Edit 权限；查询付费订阅和账号 Neurons 可另加 Billing Read、Account Analytics Read 只读权限。控制台开启「自动刷新」时，会为启用的渠道定期查询；也可手动检测。',
         '在同一页「Get Account ID」复制 Account ID。回到本站「添加渠道 → Cloudflare Workers AI → 连接」，填写两项后保存。',
       ],
     }],
     fields: [
       { name: 'Account ID', required: true, description: '填写同一账号的 32 位 Account ID，不是 Zone ID。' },
       { name: 'API Token', required: true, description: '填写刚创建的 Workers AI API Token，不是 Global API Key。' },
+      { name: '免费额度保护', required: false, description: '开启后，本站在检测到用量达到阈值时拦截后续调用。上游统计有延迟，不能保证 Workers Paid 不产生超额费用。' },
     ],
     modelSteps: [
       '保存渠道后打开「编辑渠道 → 模型 → 获取模型」，选择文本生成模型，点「添加所选」并保存。也可从官方目录复制完整模型 ID，手动填到「上游模型」。',

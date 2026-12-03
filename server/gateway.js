@@ -7,9 +7,10 @@ import { retryable } from './upstream.js';
 import { upstreamFailure } from './upstream-errors.js';
 import { nativeError, nativeResponse } from './native-protocols.js';
 import { createNativeStream } from './native-stream.js';
+import { ProviderQuotas } from './provider-quotas.js';
 
 export class Gateway {
-  constructor(store, metrics, adapters) { this.store = store; this.metrics = metrics; this.adapters = adapters; this.rate = new Map(); this.active = new Map(); this.health = new Map(); }
+  constructor(store, metrics, adapters) { this.store = store; this.metrics = metrics; this.adapters = adapters; this.rate = new Map(); this.active = new Map(); this.health = new Map(); this.quotas = new ProviderQuotas(metrics?.db); }
   authenticate(req) {
     const secret = (req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i)?.[1] || req.headers['x-api-key'];
     const key = secret ? this.store.state.keys.find(k => k.hash === hashKey(secret)) : null;
@@ -117,6 +118,7 @@ export class Gateway {
         Object.assign(record, { providerId: provider.id, providerName: provider.name, providerType: provider.type, upstreamModel: mapped });
         let metadata;
         try {
+          if (provider.type === 'cloudflare' && provider.freeQuotaOnly) this.quotas.enforceCloudflareFreeLimit(provider);
           result = await this.adapters[provider.type].chat(provider, body, mapped, signal, { protocol: record.protocol, unreported });
           metadata = result.metadata;
           if (!result.response.ok) throw await upstreamFailure(result.response, signal);

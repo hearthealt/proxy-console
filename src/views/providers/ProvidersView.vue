@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { computed, h, ref, watch } from 'vue'
-import { NButton, NIcon, NInput, NSelect, NDataTable, NSwitch, NTag, NEmpty, NSpin, NPagination, type DataTableColumns } from 'naive-ui'
-import { Plus, Pencil, Search, ArrowUpRight, ArrowsShuffle, Box, Activity, Copy } from '@vicons/tabler'
+import {
+  NButton, NIcon, NInput, NSelect, NDataTable, NSwitch, NTag,
+  NEmpty, NSpin, NPagination, NPopover, type DataTableColumns,
+} from 'naive-ui'
+import {
+  Plus, Pencil, Search, ArrowUpRight, ArrowsShuffle, Box, Activity,
+  Copy, LayoutGrid, Table, Bolt, Clock, Route, RotateClockwise, Refresh,
+} from '@vicons/tabler'
 import MetricStrip from '@/components/ui/MetricStrip.vue'
 import DataWorkspace from '@/components/ui/DataWorkspace.vue'
 import { updateProvider, deleteProvider, resetProvider } from '@/api/providers'
-import { date, number } from '@/utils/format'
+import { date, shortDate, number } from '@/utils/format'
+import { cloudflarePlanLabel, cloudflareQuotaSource, codingPlanUsageUrl } from '@/utils/provider-quota'
 import { useConsoleStore } from '@/store/console'
 import { preference } from '@/store/preferences'
 import { useTableActions } from '@/composables/useTableActions'
@@ -13,57 +20,208 @@ import { useElementWidth } from '@/composables/useElementWidth'
 import type { Provider } from '@/types'
 
 const emit = defineEmits<{ edit: [Provider | null]; navigate: [string] }>()
-const { data, now, loading, pending } = useConsoleStore()
+const { data, now, loading, pending, inspectQuota } = useConsoleStore()
 const { run, copyText, actionButton, deleteButton } = useTableActions()
-const search = ref(''), channelState = preference('channelState', 'all'), channelType = preference<string | null>('channelType', null)
-const stateOptions = [{ label: '全部状态', value: 'all' }, { label: '启用', value: 'enabled' }, { label: '停用', value: 'disabled' }]
+
+const search = ref('')
+const channelState = preference('channelState', 'all')
+const channelType = preference<string | null>('channelType', null)
+const viewMode = preference<'grid' | 'table'>('providerView', 'table')
+
+const stateOptions = [
+  { label: '全部状态', value: 'all' },
+  { label: '启用', value: 'enabled' },
+  { label: '停用', value: 'disabled' },
+]
 const typeOptions = computed(() => data.value.types.map(t => ({ label: t.label, value: t.type })))
-const layout = ref<HTMLElement | null>(null), width = useElementWidth(layout)
-const compact = computed(() => width.value > 0 && width.value < 680)
-const page = ref(1), pageSize = 12
+const typeLabel = (type: string) => typeOptions.value.find(t => t.value === type)?.label ?? type
+
+const upstreamHost = (urlStr?: string) => {
+  if (!urlStr) return ''
+  try { return new URL(urlStr).host } catch { return '' }
+}
+
+const layout = ref<HTMLElement | null>(null)
+const width = useElementWidth(layout)
+const compact = computed(() => width.value > 0 && width.value < 700)
+const page = ref(1)
+const pageSize = 12
+
+const isCooling = (p: Provider) => Boolean(p.health?.openUntil && p.health.openUntil > now.value)
+const coolingSeconds = (p: Provider) => p.health?.openUntil ? Math.max(1, Math.ceil((p.health.openUntil - now.value) / 1000)) : 0
 
 const enabledCount = computed(() => data.value.providers.filter(p => p.enabled).length)
 const totalModels = computed(() => new Set(data.value.providers.filter(p => p.enabled).flatMap(p => p.models.map(m => m.id))).size)
-const isCooling = (p: Provider) => Boolean(p.health?.openUntil && p.health.openUntil > now.value)
 const coolingCount = computed(() => data.value.providers.filter(isCooling).length)
+
+const channelSegments = computed(() => {
+  const list = data.value.providers
+  if (!list.length) return undefined
+  return [
+    { label: '运行正常', value: list.filter(p => p.enabled && !isCooling(p) && !p.health?.failures).length, tone: 'positive' as const },
+    { label: '偶发失败', value: list.filter(p => p.enabled && !isCooling(p) && Boolean(p.health?.failures)).length, tone: 'warning' as const },
+    { label: '熔断冷却', value: list.filter(p => p.enabled && isCooling(p)).length, tone: 'danger' as const },
+    { label: '已停用', value: list.filter(p => !p.enabled).length, tone: 'muted' as const },
+  ]
+})
+
 const filteredProviders = computed(() => data.value.providers.filter(p => (
-  (!search.value.trim() || (p.name + ' ' + p.slug).toLowerCase().includes(search.value.trim().toLowerCase())) &&
+  (!search.value.trim() || `${p.name} ${p.slug} ${typeLabel(p.type)}`.toLowerCase().includes(search.value.trim().toLowerCase())) &&
   (!channelType.value || p.type === channelType.value) &&
   (channelState.value === 'all' || (channelState.value === 'enabled' ? p.enabled : !p.enabled))
 )))
+
 const pageCount = computed(() => Math.max(1, Math.ceil(filteredProviders.value.length / pageSize)))
 const visibleProviders = computed(() => filteredProviders.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+
 watch([search, channelType, channelState], () => { page.value = 1 })
 watch(pageCount, count => { if (page.value > count) page.value = count })
 
-function clearFilters() { search.value = ''; channelState.value = 'all'; channelType.value = null }
+const hasActiveFilters = computed(() => Boolean(search.value.trim() || channelType.value || channelState.value !== 'all'))
+function clearFilters() {
+  search.value = ''
+  channelState.value = 'all'
+  channelType.value = null
+}
+
+async function resetAllCooling() {
+  const targets = data.value.providers.filter(isCooling)
+  for (const p of targets) {
+    await run(p.id, () => resetProvider(p.id), targets.length === 1 ? '冷却已解除' : undefined)
+  }
+}
+
 const nameCell = ({ row }: { row: Provider }) => h('span', { class: 'provider-name', title: row.name }, row.name)
-const typeCell = ({ row }: { row: Provider }) => h(NTag, { size: 'small', bordered: false, type: row.type === 'workbuddy' ? 'info' : 'default' }, { default: () => typeOptions.value.find(t => t.value === row.type)?.label ?? row.type })
+
+const typeCell = ({ row }: { row: Provider }) => h(
+  NTag,
+  { size: 'small', bordered: false, type: row.type === 'workbuddy' ? 'info' : 'default' },
+  { default: () => typeLabel(row.type) },
+)
+
 const stateCell = ({ row }: { row: Provider }) => h('div', { class: 'channel-state' }, [
-  h(NSwitch, { size: 'small', value: row.enabled, loading: pending.value.has(row.id), disabled: pending.value.has(row.id), 'aria-label': `启用 ${row.name}`, onUpdateValue: enabled => run(row.id, () => updateProvider(row.id, { enabled })) }),
+  h(NSwitch, {
+    size: 'small',
+    value: row.enabled,
+    loading: pending.value.has(row.id),
+    disabled: pending.value.has(row.id),
+    'aria-label': `启用 ${row.name}`,
+    onUpdateValue: enabled => run(row.id, () => updateProvider(row.id, { enabled })),
+  }),
   h('span', { class: row.enabled ? 'state-on' : 'muted' }, row.enabled ? '启用' : '停用'),
 ])
+
 const endpointCell = ({ row }: { row: Provider }) => {
-  const path = '/p/' + (row.slug || row.id) + '/v1', full = window.location.origin + path
-  return h('button', { class: 'endpoint', title: full, onClick: () => copyText(full), 'aria-label': `复制代理入口 ${full}` }, [h('code', path), h(NIcon, { component: Copy, size: 14 })])
+  const path = '/p/' + (row.slug || row.id) + '/v1'
+  const full = window.location.origin + path
+  return h(
+    'button',
+    { class: 'endpoint', type: 'button', title: full, onClick: () => copyText(full), 'aria-label': `复制代理入口 ${full}` },
+    [h('code', path), h(NIcon, { component: Copy, size: 13 })],
+  )
 }
+
+const modelsCell = ({ row }: { row: Provider }) => {
+  if (!row.models.length) return h('span', { class: 'muted' }, '0')
+  return h(
+    NPopover,
+    { trigger: 'hover', placement: 'bottom', style: { maxWidth: '340px' } },
+    {
+      trigger: () => h('button', { type: 'button', class: 'model-count-pill', 'aria-label': `查看 ${row.name} 的 ${row.models.length} 个模型` }, [
+        h('span', number(row.models.length)),
+      ]),
+      default: () => h('div', { class: 'model-preview-popover' }, [
+        h('div', { class: 'model-preview-head' }, `已映射模型 (${row.models.length})`),
+        h('div', { class: 'model-preview-tags' }, row.models.slice(0, 18).map(m => h('code', { key: m.id, class: 'model-chip' }, m.id))),
+        row.models.length > 18 ? h('div', { class: 'muted model-preview-more' }, `还有 ${row.models.length - 18} 个模型…`) : null,
+      ]),
+    },
+  )
+}
+
 const healthCell = ({ row }: { row: Provider }) => isCooling(row)
-  ? h(NButton, { size: 'tiny', secondary: true, type: 'warning', disabled: pending.value.has(row.id), onClick: () => run(row.id, () => resetProvider(row.id), '冷却已解除') }, { default: () => '冷却中 · 重置' })
-  : h(NTag, { size: 'small', bordered: false, type: row.health?.failures ? 'warning' : 'success' }, { default: () => row.health?.failures ? `失败 ${row.health.failures}` : '正常' })
+  ? h(
+    NButton,
+    {
+      size: 'tiny',
+      secondary: true,
+      type: 'warning',
+      disabled: pending.value.has(row.id),
+      onClick: () => run(row.id, () => resetProvider(row.id), '冷却已解除'),
+    },
+    { default: () => `冷却 ${coolingSeconds(row)}s · 重置` },
+  )
+  : h(
+    NTag,
+    { size: 'small', bordered: false, type: row.health?.failures ? 'warning' : 'success' },
+    { default: () => row.health?.failures ? `失败 ${row.health.failures}` : '正常' },
+  )
+
+const quotaCell = ({ row }: { row: Provider }) => {
+  const q = row.quota
+  if (!q) return h('span', { class: 'muted' }, '—')
+  const popover = { trigger: 'click', placement: 'bottom', style: { maxWidth: 'min(320px, calc(100vw - 24px))' } } as const
+  const detailRow = (label: string, value: string) => h('div', { class: 'pq-row' }, [h('span', label), h('b', value)])
+  const checkButton = (label: string, success: string) => h(NButton, {
+    size: 'tiny', secondary: true, type: 'primary', block: true,
+    loading: pending.value.has(row.id),
+    disabled: !row.apiKeySet || pending.value.has(row.id),
+    onClick: () => run(row.id, () => inspectQuota(row.id), success),
+  }, { default: () => label, icon: () => h(NIcon, { component: Refresh }) })
+
+  if (q.kind === 'cloudflare') {
+    const estimated = q.source === 'local'
+    const prefix = q.plan === 'paid' ? 'Paid · ' : ''
+    const label = q.exhausted ? (estimated ? '估算耗尽' : '免费余量耗尽') : prefix + (estimated ? '估余 ' : '余 ') + number(q.remainingNeurons)
+    const toneClass = q.exhausted ? 'quota-pill-danger' : q.remainingNeurons < 2000 || q.plan === 'paid' ? 'quota-pill-warn' : ''
+    return h(NPopover, popover, {
+      trigger: () => h('button', { type: 'button', class: ['quota-pill-btn', toneClass], 'aria-label': row.name + ' 套餐与余量：' + label }, label),
+      default: () => h('div', { class: 'provider-quota-popover' }, [
+        h('div', { class: 'pq-head' }, [h('strong', cloudflarePlanLabel(q.plan)), h('span', { class: 'muted' }, cloudflareQuotaSource(q.source))]),
+        detailRow(estimated ? '本站估算免费余量' : '免费余量参考', number(q.remainingNeurons) + ' / ' + number(q.freeLimit) + ' N'),
+        detailRow(estimated ? '本站估算用量' : '用量参考', number(q.usedNeurons) + ' N'),
+        detailRow('今日本站请求', number(q.requestsToday)),
+        detailRow('免费额度保护', q.freeQuotaOnly ? '开启 · ' + number(Math.min(q.freeLimit, q.dailyLimit)) + ' N' : '未开启'),
+        detailRow('重置 · 00:00 UTC', shortDate(q.resetAt)),
+        detailRow('最近检测', q.checkedAt ? date(q.checkedAt) : '未检测'),
+        checkButton('检测套餐与余量', 'Cloudflare 检测完成'),
+      ]),
+    })
+  }
+
+  const label = '5h 估用 ' + number(q.used5h)
+  return h(NPopover, popover, {
+    trigger: () => h('button', { type: 'button', class: ['quota-pill-btn', q.rateLimitedAt ? 'quota-pill-warn' : ''], 'aria-label': row.name + ' Coding Plan：' + label }, label),
+    default: () => h('div', { class: 'provider-quota-popover' }, [
+      h('div', { class: 'pq-head' }, [h('strong', q.tier ? '手选 ' + q.tierLabel : '未指定档位'), h('span', { class: 'muted' }, '本站估算')]),
+      detailRow('上游套餐与余量', '未获取'),
+      detailRow('近 5 小时估用', number(q.used5h) + ' 积分'),
+      ...(q.limit5h != null ? [detailRow('5 小时本站参考余量', number(q.remaining5h) + ' / ' + number(q.limit5h))] : []),
+      detailRow('滚动近 7 天估用', number(q.used7d) + ' 积分'),
+      ...(q.limit7d != null ? [detailRow('手选档位周上限', number(q.limit7d) + ' 积分')] : []),
+      h('a', { href: codingPlanUsageUrl(row.baseUrl), target: '_blank', rel: 'noopener noreferrer' }, '上游控制台'),
+      checkButton('校验模型接口', '模型接口校验完成'),
+    ]),
+  })
+}
+
 const actionsCell = ({ row }: { row: Provider }) => h('div', { class: 'cell-actions' }, [
   actionButton('编辑', Pencil, () => emit('edit', row), pending.value.has(row.id)),
   deleteButton(row.id, () => deleteProvider(row.id), row.enabled || pending.value.has(row.id), row.name, row.enabled ? '请先停用渠道' : undefined),
 ])
+
+// 一列一种数据，主文本与路径列使用 minWidth 自适应填充剩余宽度，数值/状态/操作列保持紧凑固定宽度
 const columns: DataTableColumns<Provider> = [
-  { title: '名称', key: 'name', width: 143, ellipsis: { tooltip: true }, render: row => h(nameCell, { row }) },
-  { title: '类型', key: 'type', width: 111, render: row => h(typeCell, { row }) },
-  { title: '状态', key: 'enabled', width: 101, render: row => h(stateCell, { row }) },
-  { title: '代理入口', key: 'endpoint', minWidth: 160, render: row => h(endpointCell, { row }) },
-  { title: '模型数', key: 'models', width: 64, align: 'center', render: row => number(row.models.length) },
-  { title: '优先级', key: 'priority', width: 64, align: 'center' },
-  { title: '健康状态', key: 'health', width: 107, render: row => h(healthCell, { row }) },
-  { title: '重置日期', key: 'expiresAt', width: 150, render: row => date(row.expiresAt) },
-  { title: '操作', key: 'actions', width: 110, fixed: 'right', align: 'right', render: row => h(actionsCell, { row }) },
+  { title: '名称', key: 'name', minWidth: 160, ellipsis: { tooltip: true }, sorter: (a, b) => a.name.localeCompare(b.name, 'zh-CN'), render: row => h(nameCell, { row }) },
+  { title: '类型', key: 'type', width: 154, render: row => h(typeCell, { row }) },
+  { title: '状态', key: 'enabled', width: 96, render: row => h(stateCell, { row }) },
+  { title: '代理入口', key: 'endpoint', minWidth: 180, render: row => h(endpointCell, { row }) },
+  { title: '模型数', key: 'models', width: 84, align: 'right', sorter: (a, b) => a.models.length - b.models.length, render: row => h(modelsCell, { row }) },
+  { title: '优先级', key: 'priority', width: 82, align: 'right', sorter: (a, b) => a.priority - b.priority, render: row => number(row.priority) },
+  { title: '套餐与余量', key: 'quota', width: 148, render: row => h(quotaCell, { row }) },
+  { title: '健康状态', key: 'health', width: 124, render: row => h(healthCell, { row }) },
+  { title: '重置日期', key: 'expiresAt', width: 142, sorter: (a, b) => (a.expiresAt || Infinity) - (b.expiresAt || Infinity), render: row => h('span', { title: date(row.expiresAt) }, shortDate(row.expiresAt)) },
+  { title: '操作', key: 'actions', width: 108, fixed: 'right', align: 'right', render: row => h(actionsCell, { row }) },
 ]
 </script>
 
@@ -71,47 +229,221 @@ const columns: DataTableColumns<Provider> = [
   <div ref="layout" class="view-stack providers-page">
     <DataWorkspace aria-label="渠道列表">
       <template #summary>
-        <MetricStrip label="渠道概览" :items="[
-          { label: '已启用渠道', value: number(enabledCount), total: number(data.providers.length), icon: ArrowsShuffle, tone: 'accent' },
-          { label: '聚合模型总数', value: number(totalModels), icon: Box },
-          { label: '熔断冷却中', value: number(coolingCount), icon: Activity, tone: coolingCount ? 'warning' : undefined },
-        ]" />
+        <MetricStrip
+          label="渠道概览"
+          :items="[
+            {
+              label: '已启用渠道',
+              value: number(enabledCount),
+              total: number(data.providers.length),
+              icon: ArrowsShuffle,
+              tone: 'accent',
+              segments: channelSegments,
+              sub: data.providers.length ? undefined : '尚未配置上游渠道',
+            },
+            {
+              label: '聚合模型总数',
+              value: number(totalModels),
+              icon: Box,
+              sub: enabledCount ? `来自 ${enabledCount} 个启用渠道的去重模型池` : '启用渠道后自动汇总可用模型',
+              actionLabel: totalModels ? '可用性检测' : undefined,
+              onAction: totalModels ? () => emit('navigate', 'probes') : undefined,
+            },
+            {
+              label: '熔断冷却中',
+              value: number(coolingCount),
+              icon: coolingCount ? Bolt : Activity,
+              tone: coolingCount ? 'warning' : 'positive',
+              sub: coolingCount ? '连续失败触发保护隔离，可立即手动解除' : '所有启用渠道处于健康可调度状态',
+              actionLabel: coolingCount ? '全部解除' : undefined,
+              onAction: coolingCount ? resetAllCooling : undefined,
+            },
+          ]"
+        />
       </template>
+
       <template #toolbar>
         <div class="content-toolbar registry-toolbar provider-toolbar">
           <div class="toolbar-controls provider-filters">
-            <n-input v-model:value="search" clearable class="search-input" placeholder="搜索渠道" :input-props="{ autocomplete: 'off', 'aria-label': '搜索渠道' }"><template #prefix><n-icon :component="Search" /></template></n-input>
-            <n-select v-model:value="channelType" clearable class="compact-select" :options="typeOptions" placeholder="全部类型" aria-label="筛选渠道类型" />
-            <n-select v-model:value="channelState" class="compact-select" :options="stateOptions" aria-label="筛选渠道状态" />
+            <n-input
+              v-model:value="search"
+              clearable
+              class="search-input"
+              placeholder="搜索渠道名称、标识或平台…"
+              :input-props="{ autocomplete: 'off', 'aria-label': '搜索渠道' }"
+            >
+              <template #prefix><n-icon :component="Search" /></template>
+            </n-input>
+            <n-select
+              v-model:value="channelType"
+              clearable
+              class="compact-select type-select"
+              :options="typeOptions"
+              placeholder="全部类型"
+              aria-label="筛选渠道类型"
+            />
+            <n-select
+              v-model:value="channelState"
+              class="compact-select"
+              :options="stateOptions"
+              aria-label="筛选渠道状态"
+            />
+            <n-button v-if="hasActiveFilters" quaternary size="small" @click="clearFilters">
+              <template #icon><n-icon :component="RotateClockwise" /></template>重置
+            </n-button>
           </div>
-          <n-button type="primary" :disabled="!data.types.length" @click="emit('edit', null)"><template #icon><n-icon :component="Plus" /></template>添加渠道</n-button>
+
+          <div class="toolbar-right-actions">
+            <div v-if="!compact" class="view-mode-switch" role="group" aria-label="切换渠道视图">
+              <button
+                type="button"
+                :class="['mode-btn', { active: viewMode === 'table' }]"
+                aria-label="表格视图"
+                title="高密调度表格视图"
+                @click="viewMode = 'table'"
+              >
+                <n-icon :component="Table" :size="15" />
+                <span>表格</span>
+              </button>
+              <button
+                type="button"
+                :class="['mode-btn', { active: viewMode === 'grid' }]"
+                aria-label="卡片视图"
+                title="路由拓扑卡片视图"
+                @click="viewMode = 'grid'"
+              >
+                <n-icon :component="LayoutGrid" :size="15" />
+                <span>卡片</span>
+              </button>
+            </div>
+            <n-button type="primary" :disabled="!data.types.length" @click="emit('edit', null)">
+              <template #icon><n-icon :component="Plus" /></template>添加渠道
+            </n-button>
+          </div>
         </div>
       </template>
-      <n-data-table v-if="!compact" :columns="columns" :data="visibleProviders" :loading="loading" :bordered="false" :scroll-x="1010" size="small" :row-key="(p: Provider) => p.id">
-        <template #empty><n-empty :description="data.providers.length ? '无匹配渠道' : '暂无渠道'"><template v-if="data.providers.length" #extra><n-button size="small" @click="clearFilters">清除筛选</n-button></template></n-empty></template>
-      </n-data-table>
-      <n-spin v-else :show="loading">
+
+      <!-- 窄屏移动端分字段列表 -->
+      <n-spin v-if="compact" :show="loading">
         <ul v-if="visibleProviders.length" class="channel-list">
           <li v-for="row in visibleProviders" :key="row.id" class="channel-record">
-            <div class="channel-record-head"><nameCell :row="row" /><typeCell :row="row" /></div>
+            <div class="channel-record-head">
+              <div class="record-title-wrap">
+                <span class="priority-badge">P{{ row.priority }}</span>
+                <span class="provider-name">{{ row.name }}</span>
+              </div>
+              <typeCell :row="row" />
+            </div>
             <dl class="channel-record-fields">
               <div><dt>状态</dt><dd><stateCell :row="row" /></dd></div>
               <div><dt>健康状态</dt><dd><healthCell :row="row" /></dd></div>
               <div class="span-2"><dt>代理入口</dt><dd><endpointCell :row="row" /></dd></div>
+              <div v-if="row.quota" class="span-2"><dt>套餐与余量</dt><dd><quotaCell :row="row" /></dd></div>
               <div><dt>模型数</dt><dd>{{ number(row.models.length) }}</dd></div>
               <div><dt>优先级</dt><dd>{{ row.priority }}</dd></div>
-              <div><dt>重置日期</dt><dd>{{ date(row.expiresAt) }}</dd></div>
+              <div><dt>重置日期</dt><dd>{{ shortDate(row.expiresAt) }}</dd></div>
               <div><dt class="visually-hidden">操作</dt><dd><actionsCell :row="row" /></dd></div>
             </dl>
           </li>
         </ul>
-        <n-empty v-else class="workspace-empty" :description="data.providers.length ? '无匹配渠道' : '暂无渠道'"><template v-if="data.providers.length" #extra><n-button size="small" @click="clearFilters">清除筛选</n-button></template></n-empty>
+        <n-empty v-else class="workspace-empty" :description="data.providers.length ? '无匹配渠道' : '暂无渠道'">
+          <template #icon><n-icon :component="ArrowsShuffle" /></template>
+          <template v-if="data.providers.length" #extra><n-button size="small" @click="clearFilters">清除筛选</n-button></template>
+        </n-empty>
       </n-spin>
+
+      <!-- 桌面端：路由拓扑卡片矩阵视图 -->
+      <n-spin v-else-if="viewMode === 'grid'" :show="loading">
+        <div v-if="visibleProviders.length" class="provider-grid">
+          <article
+            v-for="row in visibleProviders"
+            :key="row.id"
+            :class="['provider-card', { disabled: !row.enabled, cooling: isCooling(row), healthy: row.enabled && !isCooling(row) }]"
+          >
+            <header class="pcard-head">
+              <div class="pcard-title-group">
+                <span class="priority-badge" :title="`调度优先级 ${row.priority}（数值越小越优先）`">P{{ row.priority }}</span>
+                <h3 class="provider-name" :title="row.name">{{ row.name }}</h3>
+              </div>
+              <stateCell :row="row" />
+            </header>
+
+            <div class="pcard-meta-row">
+              <div class="pcard-tags">
+                <typeCell :row="row" />
+                <span v-if="upstreamHost(row.baseUrl)" class="host-chip" :title="row.baseUrl">
+                  <n-icon :component="Route" :size="12" />{{ upstreamHost(row.baseUrl) }}
+                </span>
+              </div>
+              <healthCell :row="row" />
+            </div>
+
+            <div class="pcard-endpoint-box">
+              <span class="pcard-field-label">独立入口</span>
+              <endpointCell :row="row" />
+            </div>
+
+            <div v-if="row.quota" class="pcard-endpoint-box">
+              <span class="pcard-field-label">套餐余量</span>
+              <quotaCell :row="row" />
+            </div>
+
+            <div class="pcard-models-box">
+              <div class="pcard-models-head">
+                <span class="pcard-field-label">模型映射</span>
+                <modelsCell :row="row" />
+              </div>
+              <div v-if="row.models.length" class="pcard-model-samples">
+                <code v-for="m in row.models.slice(0, 3)" :key="m.id" class="sample-model-chip">{{ m.id }}</code>
+                <span v-if="row.models.length > 3" class="sample-more">+{{ row.models.length - 3 }}</span>
+              </div>
+              <span v-else class="muted">尚未配置模型映射</span>
+            </div>
+
+            <footer class="pcard-foot">
+              <span class="pcard-expiry" :title="row.expiresAt ? `凭据重置/到期：${date(row.expiresAt)}` : undefined">
+                <n-icon :component="Clock" :size="13" />
+                <span>{{ row.expiresAt ? shortDate(row.expiresAt) : '长期有效' }}</span>
+              </span>
+              <actionsCell :row="row" />
+            </footer>
+          </article>
+        </div>
+        <n-empty v-else class="workspace-empty" :description="data.providers.length ? '无匹配渠道' : '暂无渠道'">
+          <template #icon><n-icon :component="ArrowsShuffle" /></template>
+          <template #extra>
+            <n-button v-if="data.providers.length" size="small" @click="clearFilters">清除筛选</n-button>
+            <n-button v-else size="small" type="primary" :disabled="!data.types.length" @click="emit('edit', null)">添加第一个渠道</n-button>
+          </template>
+        </n-empty>
+      </n-spin>
+
+      <!-- 桌面端：一列一义自适应调度表格视图 -->
+      <n-data-table
+        v-else
+        :columns="columns"
+        :data="visibleProviders"
+        :loading="loading"
+        :bordered="false"
+        :scroll-x="1278"
+        size="small"
+        :row-key="(p: Provider) => p.id"
+      >
+        <template #empty>
+          <n-empty :description="data.providers.length ? '无匹配渠道' : '暂无渠道'">
+            <template #icon><n-icon :component="ArrowsShuffle" /></template>
+            <template v-if="data.providers.length" #extra><n-button size="small" @click="clearFilters">清除筛选</n-button></template>
+          </n-empty>
+        </template>
+      </n-data-table>
+
       <template #footer>
         <span>共 {{ number(filteredProviders.length) }} 个渠道</span>
         <span><i class="status-dot" aria-hidden="true" />{{ number(enabledCount) }} 个已启用</span>
         <n-pagination v-if="pageCount > 1" v-model:page="page" :page-count="pageCount" :page-slot="compact ? 3 : 5" size="small" />
-        <button type="button" class="footer-link" @click="emit('navigate', 'docs')">接入方式<n-icon :component="ArrowUpRight" /></button>
+        <button type="button" class="footer-link" @click="emit('navigate', 'docs')">
+          接入方式<n-icon :component="ArrowUpRight" :size="14" />
+        </button>
       </template>
     </DataWorkspace>
   </div>

@@ -14,12 +14,14 @@ export function accountPath(p) {
 export const cloudflare = {
   label: 'Cloudflare Workers AI',
   baseUrlOptions: [{ label: 'Cloudflare 官方 API', value: officialBaseUrl }],
-  defaults: { baseUrl: officialBaseUrl, accountId: '', apiKey: '', models: [], timeoutMs: 120000, failover: false },
+  defaults: { baseUrl: officialBaseUrl, accountId: '', apiKey: '', models: [], timeoutMs: 120000, failover: false, freeQuotaOnly: false, dailyNeuronLimit: 10000 },
   allowEmptyModelDraft: true,
   secrets: ['apiKey'],
   textFields: ['accountId'],
+  booleanFields: ['freeQuotaOnly'],
+  numberFields: { dailyNeuronLimit: [100, 100000] },
   headerFields: ['apiKey'],
-  capabilities: { discover: true, refresh: false },
+  capabilities: { discover: true, refresh: false, quota: true },
   validate(p, input, previous) {
     requireThat(p.baseUrl === officialBaseUrl, '请选择 Cloudflare 官方 API 入口');
     p.accountId = p.accountId.toLowerCase();

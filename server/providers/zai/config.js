@@ -24,15 +24,16 @@ export const zai = {
   label: '智谱 / Z.ai',
   baseUrlOptions,
   defaults: {
-    baseUrl: baseUrlOptions[0].value, apiKey: '', timeoutMs: 300000,
+    baseUrl: baseUrlOptions[0].value, apiKey: '', codingPlanTier: '', timeoutMs: 300000,
     models: [{ id: 'glm-5.2', upstream: 'glm-5.2' }],
   },
   secrets: ['apiKey'],
-  textFields: [],
+  textFields: ['codingPlanTier'],
   headerFields: ['apiKey'],
-  capabilities: { discover: true, refresh: false },
+  capabilities: { discover: true, refresh: false, quota: true },
   validate(p, input, previous) {
     validateEndpoint(p.baseUrl);
+    requireThat(['', 'lite', 'pro', 'max'].includes(p.codingPlanTier || ''), '请选择有效的 Coding Plan 套餐规格');
     const defaultModel = baseUrlOptions.find(option => option.value === p.baseUrl)?.defaultModel;
     if (!previous && !Object.hasOwn(input, 'models') && defaultModel) p.models = [{ id: defaultModel, upstream: defaultModel }];
     if (p.enabled) requireThat(p.apiKey, '启用前请填写智谱 / Z.ai API Key');

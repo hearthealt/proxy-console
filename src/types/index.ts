@@ -1,11 +1,51 @@
 export type ProviderType = 'workbuddy' | 'openrouter' | 'zai' | 'doubao' | 'cloudflare'
 export interface ModelMapping { id: string; upstream: string }
+
+export interface CloudflareQuota {
+  kind: 'cloudflare'
+  plan: 'free' | 'paid' | 'permission_required' | 'unknown'
+  planLabel: string
+  usedNeurons: number
+  freeLimit: number
+  dailyLimit: number
+  remainingNeurons: number
+  requestsToday: number
+  exhausted: boolean
+  source: 'cloudflare' | 'local'
+  analyticsPermissionMissing: boolean
+  freeQuotaOnly: boolean
+  resetAt: number
+  checkedAt: number | null
+}
+
+export interface ZaiCodingQuota {
+  kind: 'zai_coding'
+  tier: string
+  tierLabel: string
+  used5h: number
+  limit5h: number | null
+  remaining5h: number | null
+  used7d: number
+  limit7d: number | null
+  remaining7d: number | null
+  requests5h: number
+  requests7d: number
+  offPeakNow: boolean
+  nextRecoveryAt: number | null
+  rateLimitedAt: number | null
+  keyVerified: boolean
+  checkedAt: number | null
+}
+
+export type ProviderQuota = CloudflareQuota | ZaiCodingQuota
+
 export interface Provider {
   id: string; slug: string; name: string; type: ProviderType; enabled: boolean; priority: number
   baseUrl: string; proxy: string; proxyAuthenticated?: boolean; timeoutMs: number; models: ModelMapping[]
   accessToken?: string; refreshToken?: string; accessTokenSet?: boolean; refreshTokenSet?: boolean
   userId?: string; uin?: string; expiresAt?: number | null; clientVersion?: string; userAgent?: string; systemPrompt?: string
   apiKey?: string; apiKeySet?: boolean; accountId?: string; referer?: string; title?: string; autoModelId?: string
+  freeQuotaOnly?: boolean; dailyNeuronLimit?: number; codingPlanTier?: string; quota?: ProviderQuota
   cookie?: string; cookieSet?: boolean; botId?: string; deviceId?: string; webId?: string; fp?: string; chromiumVersion?: string
   pcVersion?: string; versionCode?: number; runtimeVersion?: string; deepThink?: boolean
   freeModels?: string[]; fetchFreeModels?: boolean; trackLatency?: boolean; modelTimeoutMs?: number
@@ -50,6 +90,6 @@ export interface UsageRecord {
   source?: string; attempts?: { providerId: string; providerName: string; durationMs: number; status: number; errorCode?: string }[]
 }
 export interface Bootstrap {
-  providers: Provider[]; keys: ApiKey[]; types: { type: ProviderType; label: string; defaults: Provider; baseUrlOptions?: { label: string; value: string; defaultModel?: string }[]; capabilities?: { discover: boolean; refresh: boolean } }[]
+  providers: Provider[]; keys: ApiKey[]; types: { type: ProviderType; label: string; defaults: Provider; baseUrlOptions?: { label: string; value: string; defaultModel?: string }[]; capabilities?: { discover: boolean; refresh: boolean; quota?: boolean } }[]
 }
 export interface Probe { providerId: string; model: string; ts: number; ok: boolean; status: number; firstTokenMs: number | null; durationMs: number; errorCode: string | null; upstreamModel?: string }

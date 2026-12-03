@@ -1,5 +1,6 @@
 import { computed, inject, onScopeDispose, provide, ref, watch, type InjectionKey, type Ref } from 'vue'
 import { getBootstrap, getRequests, getStats } from '@/api/console'
+import { inspectProviderQuota } from '@/api/providers'
 import { preference } from './preferences'
 import type { Bootstrap, Stats, UsageRecord } from '@/types'
 import type { ConsoleRouteId } from '@/router'
@@ -46,6 +47,16 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
   watch([data, now], scheduleClock)
   document.addEventListener('visibilitychange', tick)
   onScopeDispose(() => { clearTimeout(clock); document.removeEventListener('visibilitychange', tick) })
+  const quotaRequests = new Map<string, ReturnType<typeof inspectProviderQuota>>()
+  function inspectQuota(id: string) {
+    const updatedAt = data.value.providers.find(p => p.id === id)?.updatedAt
+    const key = JSON.stringify([id, updatedAt])
+    const running = quotaRequests.get(key)
+    if (running) return running
+    const request = inspectProviderQuota(id).finally(() => quotaRequests.delete(key))
+    quotaRequests.set(key, request)
+    return request
+  }
   let generation = 0, bootstrapGeneration = 0
   async function loadData() {
     const current = ++bootstrapGeneration
@@ -69,7 +80,7 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
     }
   }
   const invalidate = () => { generation++; bootstrapGeneration++ }
-  return { data, now, loading, stats, records, total, page, pending, autoRefresh, range, providerFilter, keyFilter, statusFilter, modelFilter, errorFilter, minDuration, maxDuration, customRange, sourceFilter, requestIdFilter, requestFields, query, providerOptions, keyOptions, loadData, loadView, invalidate }
+  return { data, now, loading, stats, records, total, page, pending, autoRefresh, range, providerFilter, keyFilter, statusFilter, modelFilter, errorFilter, minDuration, maxDuration, customRange, sourceFilter, requestIdFilter, requestFields, query, providerOptions, keyOptions, inspectQuota, loadData, loadView, invalidate }
 }
 
 const consoleStoreKey: InjectionKey<ReturnType<typeof createConsoleStore>> = Symbol('consoleStore')
