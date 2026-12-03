@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { NDrawer, NDrawerContent, NForm, NFormItem, NInput, NInputNumber, NSelect, NButton, NTable, NIcon, NTabs, NTabPane, NSwitch, useMessage } from 'naive-ui'
-import { Plus, Trash } from '@vicons/tabler'
+import { ArrowUpRight, Plus, Trash } from '@vicons/tabler'
+import { channelGuideHref } from '@/router'
 import { createProvider, updateProvider, discoverModels, refreshProvider } from '@/api/providers'
 import { date } from '@/utils/format'
 import type { Bootstrap, Provider, ProviderType } from '@/types'
@@ -16,10 +17,13 @@ const activeTab = ref('connection')
 const definition = computed(() => props.types.find(t => t.type === form.value.type))
 const capabilities = computed(() => definition.value?.capabilities)
 const baseUrlOptions = computed(() => definition.value?.baseUrlOptions)
-const inlineCredentials = computed(() => form.value.type === 'zai')
-const zaiKeyRequired = computed(() => {
+const isCloudflare = computed(() => form.value.type === 'cloudflare')
+const inlineCredentials = computed(() => form.value.type === 'zai' || isCloudflare.value)
+const accountChanged = computed(() => isCloudflare.value && form.value.accountId?.trim().toLowerCase() !== props.provider?.accountId)
+const inlineKeyRequired = computed(() => {
   if (!props.provider) return true
   if (!form.value.apiKeySet) return form.value.enabled
+  if (isCloudflare.value) return accountChanged.value
   return new URL(props.provider.baseUrl).origin !== new URL(form.value.baseUrl).origin
 })
 const activeCredentialForm = computed(() => providerForms[form.value.type])
@@ -29,10 +33,10 @@ const catalogOptions = computed(() => {
   return catalog.value.filter(id => !mapped.has(id)).map(id => ({ value: id, label: id }))
 })
 const catalogConnectionDirty = computed(() => !!props.provider && (
-  form.value.baseUrl !== props.provider.baseUrl || form.value.proxy !== props.provider.proxy || !!form.value.apiKey?.trim()
+  accountChanged.value || form.value.baseUrl !== props.provider.baseUrl || form.value.proxy !== props.provider.proxy || !!form.value.apiKey?.trim()
 ))
 function clearCatalog() { catalog.value = []; selectedModels.value = [] }
-watch(() => [form.value.baseUrl, form.value.proxy, form.value.apiKey], clearCatalog)
+watch(() => [form.value.baseUrl, form.value.proxy, form.value.accountId, form.value.apiKey], clearCatalog)
 const { markSaved, requestClose, dirty } = useUnsaved(() => JSON.stringify(form.value), () => busy.value, () => emit('update:show', false))
 function updateBaseUrl(value: string) {
   if (!props.provider) {
@@ -50,21 +54,26 @@ function updateBaseUrl(value: string) {
 }
 function reset(type: ProviderType) {
   const defaults = props.types.find(t => t.type === type)?.defaults
-  if (defaults) form.value = { ...JSON.parse(JSON.stringify(defaults)), id: '', accessToken: '', refreshToken: '', apiKey: '' }
+  if (defaults) form.value = { ...JSON.parse(JSON.stringify(defaults)), id: '', accessToken: '', refreshToken: '', apiKey: '', cookie: '' }
 }
 watch(() => props.show, value => {
   if (!value) return
   activeTab.value = 'connection'
   clearCatalog()
-  if (props.provider) form.value = { ...JSON.parse(JSON.stringify(props.provider)), accessToken: '', refreshToken: '', apiKey: '' }
+  if (props.provider) form.value = { ...JSON.parse(JSON.stringify(props.provider)), accessToken: '', refreshToken: '', apiKey: '', cookie: '' }
   else reset('workbuddy')
   markSaved()
 }, { immediate: true })
 async function save() {
   if (!form.value || busy.value) return
-  if (inlineCredentials.value && zaiKeyRequired.value && !form.value.apiKey?.trim()) {
+  if (isCloudflare.value && !/^[a-f0-9]{32}$/i.test(form.value.accountId?.trim() || '')) {
     activeTab.value = 'connection'
-    message.error('请填写对应平台的 API Key')
+    message.error('请填写 32 位 Cloudflare Account ID')
+    return
+  }
+  if (inlineCredentials.value && inlineKeyRequired.value && !form.value.apiKey?.trim()) {
+    activeTab.value = 'connection'
+    message.error(isCloudflare.value ? '请填写对应账户的 Cloudflare API Token' : '请填写对应平台的 API Key')
     return
   }
   busy.value = true
@@ -92,7 +101,7 @@ async function refreshToken() {
 }
 async function loadModels() {
   if (!props.provider || busy.value) return
-  if (form.value.type === 'zai' && catalogConnectionDirty.value) {
+  if (inlineCredentials.value && catalogConnectionDirty.value) {
     message.warning('请先保存连接设置，再获取模型')
     return
   }
@@ -100,7 +109,7 @@ async function loadModels() {
   busy.value = true
   try {
     const result = await discoverModels(props.provider.id)
-    if (form.value.type === 'zai') {
+    if (inlineCredentials.value) {
       catalog.value = result.models
       if (!catalog.value.length) message.info('未找到可导入的模型，可手动添加模型 ID')
       else if (!catalogOptions.value.length) message.info(`目录中的 ${catalog.value.length} 个模型均已配置`)
@@ -146,7 +155,7 @@ function importModels() {
                 <n-select v-if="baseUrlOptions" :value="form.baseUrl" :options="baseUrlOptions" placeholder="选择 API 入口" aria-label="上游地址" aria-required="true" @update:value="updateBaseUrl" />
                 <n-input v-else v-model:value="form.baseUrl" placeholder="如 https://api.example.com/v1" :input-props="{ autocomplete: 'off', 'aria-label': '上游地址', 'aria-required': true }" />
               </n-form-item>
-              <component v-if="inlineCredentials" :is="activeCredentialForm" :form="form" :key-required="zaiKeyRequired" />
+              <component v-if="inlineCredentials" :is="activeCredentialForm" :form="form" :key-required="inlineKeyRequired" />
               <n-form-item label="出站代理" class="span-2">
                 <n-input v-model:value="form.proxy" placeholder="可选，如 http://127.0.0.1:7890" :input-props="{ autocomplete: 'off' }" />
               </n-form-item>
@@ -197,7 +206,17 @@ function importModels() {
           </n-tab-pane>
         </n-tabs>
       </n-form>
-      <template #footer><n-button :disabled="busy" @click="requestClose">取消</n-button><n-button type="primary" :loading="busy" @click="save">保存</n-button></template>
+      <template #footer>
+        <n-button tag="a" text type="primary" class="channel-guide-entry" :href="channelGuideHref(form.type)" target="_blank" rel="noopener noreferrer" title="在新标签页打开渠道接入">
+          凭据与模型<template #icon><n-icon :component="ArrowUpRight" /></template>
+        </n-button>
+        <n-button :disabled="busy" @click="requestClose">取消</n-button>
+        <n-button type="primary" :loading="busy" @click="save">保存</n-button>
+      </template>
     </n-drawer-content>
   </n-drawer>
 </template>
+
+<style scoped>
+.channel-guide-entry { margin-inline-end: auto; min-height: 36px; }
+</style>

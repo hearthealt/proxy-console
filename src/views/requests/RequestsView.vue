@@ -38,7 +38,7 @@ const recordColumns: DataTableColumns<UsageRecord> = [
   { title: '流式', key: 'stream', width: 80, render: r => r.stream ? '是' : '否' },
   { title: '客户端 IP', key: 'client', width: 145 },
   { title: '错误码', key: 'errorCode', width: 180 },
-  { title: '错误原因', key: 'errorReason', width: 160, render: r => errorLabel(r.errorCode) },
+  { title: '错误原因', key: 'errorReason', width: 160, render: r => errorLabel(r.errorCode, r.status) },
   { title: '来源', key: 'source', width: 100, render: r => r.source === 'probe' ? '模型检测' : r.source === 'playground' ? '在线调试' : '客户端' },
   { title: '尝试次数', key: 'attempts', width: 100, render: r => r.attempts?.length || '—' },
 ]

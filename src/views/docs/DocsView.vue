@@ -36,9 +36,7 @@ const modelRows = computed(() => props.providers.flatMap(p => p.models.map(m => 
 const modelListExample = computed(() => `curl '${baseUrl.value}/models' \\\n  -H 'Authorization: Bearer YOUR_API_KEY'`)
 const issues = [
   { id: 'first', question: '如何接入客户端？', answer: '选择 OpenAI 兼容接口，填写本页 Base URL、生成的 API Key 和模型 ID。Base URL 到 /v1 为止。' },
-  { id: 'workbuddy', question: 'WorkBuddy 渠道需要填什么？', answer: '填写 Access Token、用户 ID 和模型映射；Refresh Token 用于自动续期，UIN 按账号填写。保存后启用渠道，再给客户端密钥授权。' },
-  { id: 'openrouter', question: 'OpenRouter 渠道需要填什么？', answer: '填写 OpenRouter API Key 并保存，可在编辑中获取免费模型。需要代理时填写出站代理地址，保存模型映射后启用渠道。' },
-  { id: 'zai', question: '怎样接入智谱 / Z.ai？', answer: '添加智谱 / Z.ai 渠道，按 API Key 来源选择开放平台或 Coding Plan，并填写上游 API Key。保存后在「编辑 → 模型」中获取并选择模型，入口不支持时可手动填写。启用后在模型检测中验证账号是否可用。' },
+  { id: 'channel-guide', question: '渠道凭据和模型从哪里获取？', answer: '各渠道的凭据来源、必填项和模型获取方式已列在接入指南。' },
   { id: 'address', question: '本机能用，其他电脑连不上？', answer: '将服务地址改为运行代理电脑的局域网 IP，使用当前端口。当前项目默认 8790；其他电脑不能用 127.0.0.1。服务需监听 0.0.0.0，防火墙允许该端口。' },
   { id: 'key', question: 'API Key 忘记保存了？', answer: '密钥仅在生成时显示一次，无法查看原文。编辑并轮换密钥可保留权限和已用额度；也可另外生成一个新密钥。' },
   { id: 'rotate', question: '如何更换密钥并保留配额？', answer: '编辑密钥并点击轮换密钥。旧密钥立即失效，新密钥仅显示一次，权限和已用额度保留。恢复旧备份时已有密钥保留最近轮换结果。' },
@@ -104,7 +102,7 @@ function jump(id: string) {
 
       <section id="docs-questions" class="doc-section">
         <div class="doc-section-bar"><h2>常见问题</h2></div>
-        <n-collapse :default-expanded-names="['first']" class="docs-questions"><n-collapse-item v-for="issue in issues" :key="issue.id" :name="issue.id" :title="issue.question"><p>{{ issue.answer }}</p></n-collapse-item></n-collapse>
+        <n-collapse :default-expanded-names="['first']" class="docs-questions"><n-collapse-item v-for="issue in issues" :key="issue.id" :name="issue.id" :title="issue.question"><p>{{ issue.answer }} <n-button v-if="issue.id === 'channel-guide'" text type="primary" @click="emit('navigate', 'channel-guide')">查看渠道接入</n-button></p></n-collapse-item></n-collapse>
         <div class="doc-table-scroll"><n-table size="small" :bordered="false" class="error-reference"><thead><tr><th>状态码</th><th>检查项</th></tr></thead><tbody><tr><td>400</td><td>JSON、模型 ID 和 messages 格式。</td></tr><tr><td>401</td><td>客户端密钥是否正确、启用、未过期；或上游 Token 是否有效。</td></tr><tr><td>403</td><td>渠道是否启用，密钥是否授权，模型是否已配置。</td></tr><tr><td>429</td><td>每分钟上限、总请求额度或上游限流。</td></tr><tr><td>502 / 504</td><td>上游凭据、出站代理、网络和超时配置。</td></tr></tbody></n-table></div>
       </section>
     </div>

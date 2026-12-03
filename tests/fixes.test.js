@@ -45,6 +45,38 @@ test('上游明确限流不污染 Token 和费用限额；请求次数仍计入'
   assert.equal(usage.monthly.cost, 0.0001);
 });
 
+test('WorkBuddy 429 分类为上游限流，仅保留安全错误码；同渠道另一模型仍可用', async t => {
+  const { app, store, gateway, metrics } = fixture(t);
+  const p = channel(store, 'workbuddy');
+  const { headers } = clientKey(store, p.id);
+  const models = [];
+  const rejected = () => new Response(JSON.stringify({ code: 6004, message: 'fixture-private-upstream-detail' }), { status: 429 });
+  gateway.adapters.workbuddy = new WorkBuddyAdapter({ request: async (_p, _endpoint, options) => {
+    const model = JSON.parse(options.body).model;
+    models.push(model);
+    return model === 'deepseek-v4.1-flash' ? rejected() : completion();
+  } }, store);
+  const prefix = `/p/${p.slug}`;
+  const response = await send(app, headers, prefix, { ...chat, model: 'deepseek-v4.1-flash' });
+  assert.equal(response.statusCode, 429);
+  assert.equal(response.json.error.type, 'rate_limit_exceeded');
+  assert.match(response.json.error.message, /上游限流或额度受限.*6004/);
+  assert.ok(!response.text.includes('fixture-private-upstream-detail'));
+  const [record] = await metrics.read();
+  assert.equal(record.errorCode, 'rate_limit_exceeded');
+  assert.equal(record.attempts[0].upstreamReply.code, 6004);
+  assert.ok(!JSON.stringify(record).includes('fixture-private-upstream-detail'));
+
+  const login = await request(app, '/api/setup', { method: 'POST', body: { password: 'fixture-admin-password', setupToken } });
+  const probes = await request(app, '/api/probes', { method: 'POST', headers: { cookie: login.headers['set-cookie'].split(';')[0] },
+    body: { providerId: p.id, models: ['deepseek-v4.1-flash', 'hy4flash-free'] } });
+  assert.equal(probes.statusCode, 200);
+  assert.deepEqual(probes.json.records.map(r => [r.model, r.ok, r.status, r.errorCode]), [
+    ['deepseek-v4.1-flash', false, 429, 'rate_limit_exceeded'], ['hy4flash-free', true, 200, null],
+  ]);
+  assert.deepEqual(models, ['deepseek-v4.1-flash', 'deepseek-v4.1-flash', 'hy4flash-free']);
+});
+
 test('OpenRouter 自动模型切换保留较早尝试的计费不确定性', async t => {
   let calls = 0;
   const adapter = new OpenRouterAdapter({ request: async () => ++calls === 1 ? new Response(null, { status: 503 }) : completion() });

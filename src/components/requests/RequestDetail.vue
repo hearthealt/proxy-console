@@ -34,7 +34,7 @@ const groups = computed(() => {
     ] },
     { name: '参数与追踪', rows: [
       ['消息条数', token(r.messageCount)], ['输出上限', token(r.maxTokens)], ['Temperature', token(r.temperature)],
-      ['客户端 IP', r.client || '—'], ['错误原因', errorLabel(r.errorCode)], ['错误码', r.errorCode || '—'], ['请求 ID', r.id], ['上游响应 ID', r.upstreamResponseId || '—'],
+      ['客户端 IP', r.client || '—'], ['错误原因', errorLabel(r.errorCode, r.status)], ['错误码', r.errorCode || '—'], ['请求 ID', r.id], ['上游响应 ID', r.upstreamResponseId || '—'],
     ] },
   ]
 })
@@ -46,10 +46,10 @@ const groups = computed(() => {
       <div class="request-detail-status"><n-tag :type="record.ok ? 'success' : record.errorCode === 'client_disconnected' ? 'warning' : 'error'" size="small" :bordered="false">{{ requestResult(record) }}</n-tag><span v-if="record.finishReason" class="muted">{{ finishReasonLabel(record.finishReason) }}</span><n-button quaternary size="small" @click="copyId"><template #icon><n-icon :component="Copy" /></template>复制请求 ID</n-button></div>
       <code :title="record.id">{{ record.id }}</code>
     </div>
-    <p v-if="record?.errorCode" class="request-error-explanation">{{ errorExplanation(record.errorCode) }}</p>
+    <p v-if="record?.errorCode" class="request-error-explanation">{{ errorExplanation(record.errorCode, record.status) }}</p>
     <section v-for="group in groups" :key="group.name" class="request-detail-group"><h3>{{ group.name }}</h3><dl class="request-details"><div v-for="[label, value] in group.rows" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl></section>
     <p class="field-note">未提供表示上游未返回该字段；缓存和推理是总量的明细，不重复相加。</p>
     <n-collapse v-if="record?.usageDetails" class="usage-raw"><n-collapse-item title="上游用量明细" name="usage"><pre>{{ JSON.stringify(record.usageDetails, null, 2) }}</pre></n-collapse-item></n-collapse>
-    <section v-if="record?.attempts?.length" class="request-detail-group"><h3>渠道尝试</h3><dl v-for="(attempt, index) in record.attempts" :key="index" class="request-details"><div><dt>渠道</dt><dd>{{ attempt.providerName }}</dd></div><div><dt>状态码</dt><dd>{{ attempt.status }}</dd></div><div><dt>耗时</dt><dd>{{ duration(attempt.durationMs) }}</dd></div><div><dt>错误原因</dt><dd>{{ errorLabel(attempt.errorCode) }}</dd></div></dl></section>
+    <section v-if="record?.attempts?.length" class="request-detail-group"><h3>渠道尝试</h3><dl v-for="(attempt, index) in record.attempts" :key="index" class="request-details"><div><dt>渠道</dt><dd>{{ attempt.providerName }}</dd></div><div><dt>状态码</dt><dd>{{ attempt.status }}</dd></div><div><dt>耗时</dt><dd>{{ duration(attempt.durationMs) }}</dd></div><div><dt>错误原因</dt><dd>{{ errorLabel(attempt.errorCode, attempt.status) }}</dd></div></dl></section>
   </n-drawer-content></n-drawer>
 </template>

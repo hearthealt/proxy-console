@@ -7,3 +7,4 @@ data/
 .openidea/
 *.log
 reports/
+/1.txt

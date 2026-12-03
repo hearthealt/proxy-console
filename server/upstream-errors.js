@@ -52,7 +52,7 @@ async function describeResponse(response, signal) {
     if (!text) return { format: 'empty', bytes: size };
     try {
       const json = JSON.parse(text);
-      const fields = [json?.data?.error, json?.data?.data, json?.error, json?.data, json];
+      const fields = [json?.data?.error, json?.data?.data, json?.error, json?.errors?.[0], json?.data, json];
       return { format: 'json', bytes: size, code: errorCode(fields), diagnostic: classify(fields) };
     } catch {
       const html = /^<(?:!doctype\s+html\b|html\b)/i.test(text) || /^text\/html\b/i.test(response.headers.get('content-type') || '');
@@ -66,16 +66,17 @@ async function describeResponse(response, signal) {
   }
 }
 
-export async function upstreamFailure(response, signal) {
+export async function upstreamFailure(response, signal, { inspectBody = false } = {}) {
+  const rateLimited = response.status === 429;
   let details;
-  if ([400, 413, 415, 422].includes(response.status)) details = await describeResponse(response, signal);
+  if (inspectBody || rateLimited || [400, 413, 415, 422].includes(response.status)) details = await describeResponse(response, signal);
   else await response.body?.cancel().catch(() => {});
   const { diagnostic, ...receipt } = details || {};
-  const reason = diagnostic ? `：${messages[diagnostic]}` : '';
+  const reason = rateLimited ? '：上游限流或额度受限' : diagnostic ? `：${messages[diagnostic]}` : '';
   const code = receipt.code == null ? '' : `（上游错误码 ${receipt.code}）`;
-  const error = new HttpError(response.status, `上游返回 HTTP ${response.status}${reason}${code}`, 'upstream_error');
+  const error = new HttpError(response.status, `上游返回 HTTP ${response.status}${reason}${code}`, rateLimited ? 'rate_limit_exceeded' : 'upstream_error');
   error.noGeneration = rejectedBeforeGeneration(response.status);
-  if (diagnostic) error.upstreamDiagnostic = diagnostic;
+  if (diagnostic && !rateLimited) error.upstreamDiagnostic = diagnostic;
   if (details) error.upstreamReply = receipt;
   return error;
 }

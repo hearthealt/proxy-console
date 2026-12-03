@@ -1,26 +1,7 @@
 import { HttpError, requireThat } from '../../errors.js';
 import { abortable, openResponse } from '../../upstream.js';
 import { selectCatalogModels, validateEndpoint } from './config.js';
-
-async function readCatalog(body, signal) {
-  if (!body) return null;
-  const reader = body.getReader(), chunks = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { value, done } = await abortable(reader.read(), signal);
-      if (done) break;
-      size += value.byteLength;
-      if (size > 1024 * 1024) throw new HttpError(502, '上游模型列表过大', 'upstream_error');
-      chunks.push(value);
-    }
-  } finally {
-    void reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
-  try { return JSON.parse(Buffer.concat(chunks, size).toString('utf8')); }
-  catch { return null; }
-}
+import { isModelId, readCatalog } from '../catalog.js';
 
 export class ZaiAdapter {
   constructor(transport) { this.transport = transport; }
@@ -42,7 +23,7 @@ export class ZaiAdapter {
       if (json?.error || !Array.isArray(json?.data)) throw new HttpError(502, '上游未返回可读取的模型列表，请手动添加模型 ID', 'upstream_error');
       const ids = new Set();
       for (const item of json.data) {
-        if (typeof item?.id === 'string' && /^[^\s\x00-\x1f\x7f]{1,200}$/u.test(item.id)) ids.add(item.id);
+        if (isModelId(item?.id)) ids.add(item.id);
       }
       if (json.data.length && !ids.size) throw new HttpError(502, '上游模型列表未包含有效模型 ID', 'upstream_error');
       return selectCatalogModels(p.baseUrl, ids);

@@ -86,8 +86,16 @@ let bootstrapDelay = 0, bootstrapFailure = false, bootstrapRequests = 0, authent
 let bootstrapBlocked = false, resumeBootstrap;
 let keyRotationDelay = 0, requestQuery = '', playgroundFailure = false;
 const fixtureId = 'provider-ui-created';
+const cloudflareFixtureId = 'provider-ui-cloudflare';
+const cloudflareAccountId = '1234abcd'.repeat(4);
+const cloudflareModel = '@cf/meta/llama-3.1-8b-instruct';
 let modelCatalogRequests = 0;
-const probeRecords = [{ providerId: providers[0].id, model: providers[0].models[0].id, ts: Date.now(), ok: true, status: 200, firstTokenMs: 125, durationMs: 500 }];
+let workBuddySavePayload;
+const probeRecords = [
+  { providerId: providers[0].id, model: providers[0].models[0].id, ts: Date.now(), ok: false, status: 429, errorCode: 'rate_limit_exceeded', firstTokenMs: null, durationMs: 500 },
+  { providerId: providers[0].id, model: providers[0].models[1].id, ts: Date.now(), ok: false, status: 429, errorCode: 'upstream_error', firstTokenMs: null, durationMs: 500 },
+  { providerId: providers[1].id, model: providers[1].models[0].id, ts: Date.now(), ok: true, status: 200, firstTokenMs: 125, durationMs: 500 },
+];
 async function fulfill(id, status, body, type = 'application/json') {
   await cdp('Fetch.fulfillRequest', { requestId: id, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: type }], body: Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)).toString('base64') });
 }
@@ -111,6 +119,15 @@ events.set('Fetch.requestPaused', async ({ requestId, request }) => {
   }
   if (url.pathname === '/api/providers' && request.method === 'POST') {
     const body = JSON.parse(request.postData);
+    if (body.type === 'cloudflare') {
+      assert.equal(body.accountId, cloudflareAccountId);
+      assert.equal(body.apiKey, 'fixture-cloudflare-token');
+      assert.equal(body.baseUrl, 'https://api.cloudflare.com/client/v4');
+      assert.deepEqual(body.models, []);
+      const created = { ...publicProvider(providerDefaults(body.type)), name: body.name, accountId: body.accountId, apiKeySet: true, id: cloudflareFixtureId, slug: 'cloudflare' };
+      providers.push(created);
+      return fulfill(requestId, 201, created);
+    }
     assert.equal(body.type, 'zai');
     assert.equal(body.name, 'UI 新增渠道');
     assert.equal(body.apiKey, 'fixture-zai-key');
@@ -124,8 +141,21 @@ events.set('Fetch.requestPaused', async ({ requestId, request }) => {
     if (++modelCatalogRequests === 1) return fulfill(requestId, 422, { error: { message: '此入口未提供模型列表，请手动添加模型 ID' } });
     return fulfill(requestId, 200, { models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash'] });
   }
-  if (url.pathname === '/api/providers/' + fixtureId) {
-    const index = providers.findIndex(provider => provider.id === fixtureId);
+  if (url.pathname === `/api/providers/${cloudflareFixtureId}/models` && request.method === 'POST') {
+    return fulfill(requestId, 200, { models: [cloudflareModel] });
+  }
+  if (url.pathname === '/api/providers/provider-0' && request.method === 'PATCH') {
+    const body = JSON.parse(request.postData);
+    if (body.accessToken) {
+      workBuddySavePayload = body;
+      const { userId, uin, expiresAt } = body;
+      Object.assign(providers[0], { userId, uin, expiresAt, refreshTokenSet: true });
+      return fulfill(requestId, 200, providers[0]);
+    }
+  }
+  const editableFixture = [fixtureId, cloudflareFixtureId].find(id => url.pathname === '/api/providers/' + id);
+  if (editableFixture) {
+    const index = providers.findIndex(provider => provider.id === editableFixture);
     assert.ok(index >= 0, '夹具渠道存在');
     if (request.method === 'PATCH') {
       const { name, enabled, models } = JSON.parse(request.postData);
@@ -213,6 +243,7 @@ try {
   await evaluate("Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === '编辑').click()");
   await waitFor("!!document.querySelector('.n-drawer')", '编辑抽屉');
   assert.ok(await evaluate("Array.from(document.querySelectorAll('.n-drawer input')).some(input=>input.value==='workbuddy')"), '编辑抽屉应加载当前渠道地址');
+  assert.ok(await evaluate("!!document.querySelector('.n-drawer a[href=\"#channel-guide/workbuddy\"][target=_blank][rel~=noopener]')"), '编辑抽屉的 WorkBuddy 指南在新标签打开');
   await screenshot('ui-provider-drawer');
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.n-drawer .n-input-number input')).every(input=>input.getAttribute('autocomplete')==='off')"), true, '数字配置字段关闭浏览器自动填充');
   await evaluate("Array.from(document.querySelectorAll('.n-drawer button')).find(button=>button.textContent.trim()==='保存').click()");
@@ -222,7 +253,47 @@ try {
   await evaluate("Array.from(document.querySelectorAll('.n-drawer .n-tabs-tab')).find(tab => tab.textContent.trim() === '凭据').click()");
   await waitFor("Array.from(document.querySelectorAll('.n-drawer input')).some(input=>input.value==='demo-user')", '凭据表单');
   await screenshot('ui-provider-credentials');
-  await evaluate("Array.from(document.querySelectorAll('.n-drawer button')).find(b => b.textContent.trim() === '取消').click()");
+  const tryImport = "document.querySelector('.workbuddy-import button[type=submit]').click()";
+  const openImport = "document.querySelector('.n-drawer .import-trigger').click()";
+  const accountsInput = '.workbuddy-import [aria-label="账号列表 JSON"]';
+  const tokensInput = '.workbuddy-import [aria-label="令牌响应 JSON"]';
+  const importedUser = 'fixture-workbuddy-user', uin = '001234';
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const fixtureToken = (sub, expiry, id) => ['eyJhbGciOiJSUzI1NiJ9', Buffer.from(JSON.stringify({ sub, exp: expiry, jti: id })).toString('base64url'), 'fixture'].join('.');
+  const accessToken = fixtureToken(importedUser, exp, 'access'), refreshToken = fixtureToken(importedUser, exp + 100, 'refresh');
+  const accountList = JSON.stringify({ code: 0, data: { accounts: [{ uid: 'other-user' }, { uid: importedUser, uin }] } });
+  const tokenResponse = (access = accessToken) => JSON.stringify({ code: 0, data: { accessToken: access, refreshToken, tokenType: 'Bearer', expiresIn: 365 * 86400 } });
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
+  await evaluate(openImport);
+  await waitFor("!!document.querySelector('.workbuddy-import')", '导入凭据弹窗');
+  await noOverflow('320px WorkBuddy 导入凭据');
+  assert.ok(await evaluate("document.querySelector('.workbuddy-import button[type=submit]').disabled"), '两段 JSON 均必填');
+  await fill(accountsInput, JSON.stringify({ code: 0, data: { accounts: [{ uid: 'other-user' }] } }));
+  await fill(tokensInput, tokenResponse());
+  await evaluate(tryImport);
+  await waitFor("document.querySelector('.workbuddy-import [role=alert]')?.textContent.includes('无法唯一匹配')", '拒绝不匹配的账号');
+  assert.ok(await evaluate("document.querySelector('.n-drawer input[placeholder=user_id]').value==='demo-user'"), '导入失败不修改原凭据');
+  await evaluate("Array.from(document.querySelectorAll('.workbuddy-import button')).find(button=>button.textContent.trim()==='取消').click()");
+  await waitFor("!document.querySelector('.workbuddy-import')", '关闭导入弹窗');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+  await evaluate(openImport);
+  await waitFor("!!document.querySelector('.workbuddy-import')", '重新打开导入弹窗');
+  assert.equal(await evaluate("Array.from(document.querySelectorAll('.workbuddy-import textarea')).some(input=>input.value)"), false, '取消后清除凭据草稿');
+  await screenshot('ui-workbuddy-import');
+  await fill(accountsInput, accountList);
+  await fill(tokensInput, tokenResponse(fixtureToken(importedUser, exp - 7200, 'expired')));
+  await evaluate(tryImport);
+  await waitFor("document.querySelector('.workbuddy-import [role=alert]')?.textContent.includes('Access Token 已过期')", '拒绝过期的令牌');
+  await fill(tokensInput, tokenResponse());
+  await evaluate(tryImport);
+  await waitFor(`!document.querySelector('.workbuddy-import') && document.querySelector('.n-drawer input[placeholder=user_id]').value===${JSON.stringify(importedUser)}`, '导入后填入渠道表单');
+  assert.equal(workBuddySavePayload, undefined, '导入不自动提交凭据');
+  await evaluate("Array.from(document.querySelectorAll('.n-drawer button')).find(b => b.textContent.trim() === '保存').click()");
+  await waitFor("!document.querySelector('.n-drawer')", '保存已导入的 WorkBuddy 凭据');
+  const { userId, uin: savedUin, expiresAt, accessToken: savedAccess, refreshToken: savedRefresh, accountsJson, tokensJson } = workBuddySavePayload;
+  assert.deepEqual([userId, savedUin, expiresAt], [importedUser, uin, exp * 1000]);
+  assert.ok(savedAccess === accessToken && savedRefresh === refreshToken, '提交正确的两个令牌');
+  assert.ok(accountsJson === undefined && tokensJson === undefined, '不提交原始 JSON');
   await navigate('API Keys');
   await waitFor("document.body.textContent.includes('桌面客户端')", '密钥列表');
   await screenshot('ui-keys-desktop');
@@ -370,6 +441,7 @@ try {
   await waitFor("!!document.querySelector('.n-drawer [aria-label=渠道名称]')", '新增渠道表单');
   await selectOption('渠道类型', '智谱 / Z.ai');
   await waitFor(`document.querySelector('.n-drawer [aria-label="上游 API Key"]')?.type === 'password'`, '智谱 API Key 密码框');
+  assert.ok(await evaluate("!!document.querySelector('.n-drawer a[href=\"#channel-guide/zai\"][target=_blank]')"), '新增渠道切换类型后指南链接同步');
   await selectOption('上游地址', '智谱 GLM Coding Plan');
   await waitFor("document.querySelector('.n-drawer [aria-label=上游地址]').textContent.includes('智谱 GLM Coding Plan')", 'API 入口已切换');
   await screenshot('ui-zai-channel');
@@ -416,6 +488,34 @@ try {
   await waitFor("!!document.querySelector('.n-popconfirm')", '重新打开删除确认');
   await press('.n-popconfirm button', '删除');
   await waitFor(`!${row}`, '渠道删除后列表刷新');
+  await press('.provider-toolbar button', '添加渠道');
+  await waitFor("!!document.querySelector('.n-drawer [aria-label=渠道名称]')", '新增 Cloudflare 渠道表单');
+  await selectOption('渠道类型', 'Cloudflare Workers AI');
+  await waitFor(`document.querySelector('.n-drawer [aria-label="Cloudflare API Token"]')?.type === 'password'`, 'Cloudflare Token 密码框');
+  assert.ok(await evaluate("!!document.querySelector('.n-drawer a[href=\"#channel-guide/cloudflare\"][target=_blank]')"), 'Cloudflare 凭据指南入口');
+  await fill('.n-drawer [aria-label="Cloudflare Account ID"]', cloudflareAccountId);
+  await fill('.n-drawer [aria-label="Cloudflare API Token"]', 'fixture-cloudflare-token');
+  await screenshot('ui-cloudflare-channel');
+  await press('.n-drawer button', '保存');
+  await waitFor("!document.querySelector('.n-drawer')", '保存没有模型的 Cloudflare 草稿');
+  await selectOption('筛选渠道类型', 'Cloudflare Workers AI');
+  const cfRow = "Array.from(document.querySelectorAll('.n-data-table-tbody tr')).find(row => row.textContent.includes('/p/cloudflare/v1'))";
+  await waitFor(`!!${cfRow}`, 'Cloudflare 渠道出现在列表');
+  await evaluate(`${cfRow}.querySelector('[aria-label=编辑]').click()`);
+  await waitFor(`document.querySelector('.n-drawer [aria-label="Cloudflare API Token"]')?.placeholder === '已保存，留空保留'`, '已保存的 Cloudflare Token 不回显');
+  assert.equal(await evaluate(`document.querySelector('.n-drawer [aria-label="Cloudflare API Token"]').value`), '');
+  await press('.n-drawer .n-tabs-tab', '模型');
+  await press('.model-editor button', '获取模型');
+  await waitFor("!!document.querySelector('.model-catalog')", 'Cloudflare 模型目录可以选择');
+  await selectOption('选择要导入的模型', cloudflareModel);
+  await press('.model-catalog button', '添加所选');
+  await press('.n-drawer button', '保存');
+  await waitFor("!document.querySelector('.n-drawer')", 'Cloudflare 模型映射保存');
+  assert.deepEqual(providers.find(provider => provider.id === cloudflareFixtureId).models, [{ id: cloudflareModel, upstream: cloudflareModel }]);
+  await evaluate(`${cfRow}.querySelector('[aria-label=删除]').click()`);
+  await waitFor("!!document.querySelector('.n-popconfirm')", '删除测试用 Cloudflare 草稿');
+  await press('.n-popconfirm button', '删除');
+  await waitFor(`!${cfRow}`, 'Cloudflare 测试夹具已清理');
   await selectOption('筛选渠道类型', 'OpenRouter');
   await evaluate("document.querySelectorAll('.n-message .n-base-close').forEach(button=>button.click())");
   console.log('渠道搜索、条件筛选、新增、编辑、启停和删除检查通过');
@@ -434,6 +534,7 @@ try {
   await evaluate("Array.from(document.querySelectorAll('.key-modal button')).find(button=>button.textContent.trim()==='已保存').click()");
   await navigate('模型检测');
   await waitFor("!!document.querySelector('.model-test-summary')", '模型检测页面');
+  await waitFor("Array.from(document.querySelectorAll('.n-data-table-tr')).filter(row=>row.textContent.includes('429') && row.textContent.includes('上游限流')).length === 2", '模型检测显示新旧上游限流分类');
   await noOverflow('桌面模型检测');
   await screenshot('ui-model-tests-desktop');
   await navigate('在线调试');
@@ -471,8 +572,51 @@ try {
   await evaluate("Array.from(document.querySelectorAll('.more-filter-actions button')).find(button=>button.textContent.trim()==='重置筛选').click()");
   await evaluate("Array.from(document.querySelectorAll('.more-filter-actions button')).find(button=>button.textContent.trim()==='完成').click()");
   console.log('新增页面、渠道下拉、密钥轮换、流式调试和窄屏筛选检查通过');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await navigate('渠道接入');
+  await waitFor("document.querySelector('.guide-defaults')?.textContent.includes('deepseek-v4.1-flash')", 'WorkBuddy 默认映射来自渠道接口');
+  for (const field of ['Access Token', 'Refresh Token', '用户 ID', 'UIN', 'Token 到期时间']) {
+    assert.ok(await evaluate(`Array.from(document.querySelectorAll('.guide-fields dt')).some(el=>el.textContent.startsWith(${JSON.stringify(field)}))`), 'WorkBuddy 指南包含 ' + field);
+  }
+  assert.equal(await evaluate("document.querySelector('#guide-credential-title')?.textContent"), '怎么获取凭据');
+  assert.ok(await evaluate("document.querySelector('.guide-access-note')?.textContent.includes('获准接入') && document.querySelector('.guide-flow ol')?.textContent.includes('组织管理员')"), 'WorkBuddy 说明使用范围和无响应时的支持路径');
+  const workBuddySteps = await evaluate("Array.from(document.querySelectorAll('.guide-flow ol li'), li => li.textContent)");
+  for (const terms of [
+    ['网络（Network）', '保留日志（Preserve log）'],
+    ['账号列表 JSON', 'console/accounts', 'data.accounts', '响应（Response）'],
+    ['令牌响应 JSON', 'console/login/enterprise', 'data.accessToken', 'data.refreshToken'],
+    ['导入凭据', '填入表单', '保存'],
+  ]) assert.ok(workBuddySteps.some(step => terms.every(term => step.includes(term))), 'WorkBuddy 指南说明 ' + terms.join(' / '));
+  await screenshot('ui-channel-guide-desktop');
+  await press('.channel-guide-tabs a', 'OpenRouter');
+  await waitFor("location.hash === '#channel-guide/openrouter' && !!document.querySelector('.channel-guide a[href=\"https://openrouter.ai/settings/keys\"]') && !!document.querySelector('.channel-guide a[href=\"https://openrouter.ai/models\"]')", 'OpenRouter 官方密钥和模型入口');
+  assert.ok(await evaluate("document.querySelector('.guide-flow ol')?.textContent.includes('创建 API Key') && document.querySelector('.guide-fields')?.textContent.includes('OpenRouter → 凭据')"), 'OpenRouter 有创建密钥和填写位置');
+  await press('.channel-guide-tabs a', '智谱 / Z.ai');
+  await waitFor("location.hash === '#channel-guide/zai' && !!document.querySelector('.channel-guide a[href=\"https://bigmodel.cn/usercenter/proj-mgmt/apikeys\"]') && !!document.querySelector('.channel-guide a[href=\"https://z.ai/manage-apikey/apikey-list\"]')", '智谱和 Z.ai 分开提供密钥入口');
+  assert.ok(await evaluate("document.querySelector('.guide-flow a[href$=\"/coding-plan/personal/overview\"]') && document.querySelector('.guide-flow a[href$=\"?z_plan=team\"]') && document.querySelector('.guide-flow ol')?.textContent.includes('套餐概览')"), '国内标准、个人和团队提供不同的取 Key 路径');
+  assert.ok(await evaluate("!!document.querySelector('.guide-flow a[href=\"https://z.ai/manage-apikey/coding-plan/team/my-plan\"]') && Array.from(document.querySelectorAll('.guide-flow ol')).some(el=>el.textContent.includes('Team Coding Plan → My Plan'))"), '国际版包含套餐实际菜单和团队创建入口');
+  await press('.channel-guide-tabs a', '豆包桌面版');
+  await waitFor("location.hash === '#channel-guide/doubao' && document.querySelector('.guide-fields')?.textContent.includes('Cookie')", '豆包指南切换');
+  await cdp('Page.reload', { ignoreCache: true });
+  await waitFor("document.querySelector('.channel-guide-tabs a[aria-current=page]')?.textContent === '豆包桌面版' && document.querySelector('.guide-defaults')?.textContent.includes('doubao-free')", '豆包指南可通过 URL 直达');
+  assert.ok(await evaluate("['check_and_get_text', '浏览器登录 Cookie', '不是凭据响应 JSON', '不要粘贴整条 cURL'].every(text=>document.querySelector('.guide-access-note').textContent.includes(text))"), '豆包指南区分网页请求 Cookie 与桌面版凭据');
+  assert.ok(await evaluate("!!document.querySelector('.channel-guide a[href=\"https://docs.volcengine.com/docs/ark/api-key\"][target=_blank][rel~=noopener]')"), '豆包提供官方 API 文档入口');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  assert.ok(await evaluate("document.querySelector('.guide-flow ol')?.textContent.includes('API Key 管理 → 创建 API Key') && document.querySelector('.guide-flow ol')?.textContent.includes('没有火山方舟渠道')"), '火山方舟的取 Key 步骤不误写为桌面 Cookie');
+  await noOverflow('390px 豆包接入指南');
+  await screenshot('ui-channel-guide-mobile');
+  await press('.channel-guide-tabs a', 'Cloudflare Workers AI');
+  await waitFor("location.hash === '#channel-guide/cloudflare' && document.querySelector('.guide-fields')?.textContent.includes('Account ID') && document.querySelector('.guide-access-note')?.textContent.includes('Workers Free')", 'Cloudflare 凭据和免费额度说明');
+  assert.ok(await evaluate("document.querySelector('ul.guide-steps')?.textContent.includes('@cf/zai-org/glm-4.7-flash') && document.querySelector('ul.guide-steps')?.textContent.includes('Paid access required')"), 'Cloudflare 指南区分免费额度模型和付费模型');
+  assert.ok(await evaluate("document.querySelector('.guide-flow ol')?.textContent.includes('Create a Workers AI API Token') && !!document.querySelector('.channel-guide a[href=\"https://developers.cloudflare.com/workers-ai/models/\"]')"), 'Cloudflare 有实际凭据步骤及官方模型目录');
+  await noOverflow('390px Cloudflare 接入指南');
+  await screenshot('ui-cloudflare-guide');
+  await press('.guide-actions button', '配置渠道');
+  await waitFor("location.hash === '#providers' && !!document.querySelector('.providers-page')", '指南返回配置渠道');
+  console.log('渠道接入指南：5 种渠道、官方入口、抽屉深链接和窄屏通过');
   const routes = [
     ['渠道', '.providers-page', 'providers'], ['API Keys', '[aria-label="密钥列表"]', 'keys'],
+    ['渠道接入', '.channel-guide', 'channel-guide'],
     ['用量统计', '.usage-page', 'usage'], ['请求记录', '[aria-label="请求记录"].data-workspace', 'requests'],
     ['模型检测', '.model-test-summary', 'probes'], ['在线调试', '.playground-workbench', 'playground'],
     ['设置', '.settings-navigation', 'settings'], ['使用文档', '.docs-layout', 'docs'],
@@ -495,7 +639,7 @@ try {
   await press('.settings-navigation .n-tabs-tab', '账号');
   await waitFor("document.querySelector('.settings-account-form').offsetWidth > 0", '账号标签');
   await noOverflow('320px 账号设置');
-  console.log('8 个路由通过 320 / 390 / 1024 / 1280 / 1440px 布局和顶栏检查');
+  console.log('9 个路由通过 320 / 390 / 1024 / 1280 / 1440px 布局和顶栏检查');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await navigate('渠道');
   providers[1].models = [...providers[0].models, { id: 'extra', upstream: 'extra' }];

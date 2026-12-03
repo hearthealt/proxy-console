@@ -17,11 +17,12 @@ const KeysView = defineAsyncComponent(() => import('@/views/keys/KeysView.vue'))
 const UsageView = defineAsyncComponent(() => import('@/views/usage/UsageView.vue'))
 const RequestsView = defineAsyncComponent(() => import('@/views/requests/RequestsView.vue'))
 const DocsView = defineAsyncComponent(() => import('@/views/docs/DocsView.vue'))
+const ChannelGuideView = defineAsyncComponent(() => import('@/views/docs/ChannelGuideView.vue'))
 const ModelTestsView = defineAsyncComponent(() => import('@/views/models/ModelTestsView.vue'))
 const PlaygroundView = defineAsyncComponent(() => import('@/views/playground/PlaygroundView.vue'))
 const SettingsView = defineAsyncComponent(() => import('@/views/settings/SettingsView.vue'))
 const emit = defineEmits<{ logout: [] }>(), message = useMessage()
-const { active, navigate, tabs } = useConsoleRouter()
+const { active, guideType, navigate, tabs } = useConsoleRouter()
 const { data, loading, pending, autoRefresh, page, range, providerFilter, keyFilter, statusFilter, customRange, sourceFilter, requestIdFilter, modelFilter, errorFilter, minDuration, maxDuration, loadData, loadView, invalidate } = provideConsoleStore(active)
 const providerShow = ref(false), selectedProvider = ref<Provider | null>(null), keyShow = ref(false), selectedKey = ref<ApiKey | null>(null)
 const detailShow = ref(false), selectedRecord = ref<UsageRecord | null>(null)
@@ -170,6 +171,7 @@ onUnmounted(() => { disposed = true; if (timer) clearInterval(timer); if (filter
         <div class="workspace-stage">
           <ProvidersView v-if="active === 'providers'" @edit="editProvider" @navigate="navigate" />
           <KeysView v-else-if="active === 'keys'" @edit="editKey" />
+          <ChannelGuideView v-else-if="active === 'channel-guide'" :provider-type="guideType" :types="data.types" @navigate="navigate" />
           <UsageView v-else-if="active === 'usage'" />
           <RequestsView v-else-if="active === 'requests'" @detail="openDetail" />
           <DocsView v-else-if="active === 'docs'" :providers="data.providers" @navigate="navigate" @create-key="editKey(null)" />

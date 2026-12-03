@@ -1,8 +1,10 @@
 # 模型驿站
 
-Vue 3 + Naive UI 管理页，支持 WorkBuddy、OpenRouter、智谱 / Z.ai 渠道、API Key、用量统计和请求记录。
+Vue 3 + Naive UI 管理页，支持 WorkBuddy、OpenRouter、智谱 / Z.ai、豆包桌面版、Cloudflare Workers AI 渠道、API Key、用量统计和请求记录。
 
 模型检测支持单个或批量测试；在线调试可选择密钥、渠道和模型。设置中提供加密备份、恢复预览、自动备份、密码修改与会话撤销。
+
+管理页「接入配置 → 渠道接入」按渠道列出凭据来源、必填项和模型获取方式。新增或编辑渠道时可点击「凭据与模型」，在新标签页查看对应说明。
 
 页面内的「使用文档」可选择服务地址、渠道和模型，复制 cURL、PowerShell、Python、JavaScript 示例，并切换流式响应。可直接访问 `/#docs`。文档不会保存或填入真实密钥。
 
@@ -38,6 +40,8 @@ npm start
 | WorkBuddy | `http://127.0.0.1:8790/p/workbuddy/v1` |
 | OpenRouter | `http://127.0.0.1:8790/p/openrouter/v1` |
 | 智谱 / Z.ai | `http://127.0.0.1:8790/p/zai/v1` |
+| 豆包桌面版 | `http://127.0.0.1:8790/p/doubao/v1` |
+| Cloudflare Workers AI | `http://127.0.0.1:8790/p/cloudflare/v1` |
 
 渠道的「地址标识」可编辑。同类型新增渠道自动使用 `workbuddy-2`、`openrouter-2` 等标识；以页面复制的地址为准。旧 UUID 地址继续兼容，内部 ID 不变。
 
@@ -98,11 +102,27 @@ Claude Code 请求被 WorkBuddy 以 HTTP 400 拒绝且尚未开始输出时，�
 
 如果仍返回 405，检查是否把完整接口路径填成了 Base URL、是否从反向代理发起了重定向，以及运行的是否是新版服务。
 
+## Cloudflare Workers AI
+
+想避免按量费用，请确认 Cloudflare 账号使用 Workers Free。官方免费额度每天 10,000 Neurons，00:00 UTC 重置；Workers Paid 的额度外使用可能计费，代理不检测套餐，也不替账号升级。[Cloudflare 免费额度规则](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+
+获取的模型目录不等于免费清单。Workers Free 可先试 `@cf/zai-org/glm-4.7-flash`，跳过官方详情页标注「Paid access required」的模型。
+
+在 Cloudflare 控制台「Workers AI → Use REST API」创建 Workers AI API Token，并从「Get Account ID」复制同账号的 Account ID。手动创建时仅向目标账号授予 Workers AI Read、Edit 两项权限。在本站新建 Cloudflare Workers AI 渠道，填写这两项后保存；再进「编辑渠道 → 模型 → 获取模型」，导入所选文本生成模型，保存并启用。给客户端密钥授权此渠道后，可在「模型检测」验证。默认不自动切换到其他渠道；如只想调用 Cloudflare，请使用专属 Base URL 和只授权给这个渠道的密钥。
+
+## 豆包桌面版渠道
+
+豆包桌面版渠道使用获准用于此接入的桌面会话 Cookie，管理接口不回显原文。模型别名为 `doubao-free`，入口为 `/p/doubao/v1`。本站未验证该类会话凭据的官方第三方签发入口；正式 API 请使用[火山方舟](https://docs.volcengine.com/docs/ark/api-key)，方舟 API Key 和模型 ID 不适用于此桌面版渠道。
+
+当前仅转发纯文本对话，不支持图片、文件、工具调用或多模态内容。对话历史会合并为一个提示词发送；不需要时关闭深度思考。上游风控、登录失效或提示 Cookie 无效时，请重新登录桌面版并更新 Cookie。
+
 ## 数据与目录
 
 - `server/providers/workbuddy/`：WorkBuddy 配置、请求头、Token 续期和转发。
 - `server/providers/openrouter/`：OpenRouter 配置、免费模型目录和自动切换。
 - `server/providers/zai/`：智谱 / Z.ai 官方接口配置和转发。
+- `server/providers/doubao/`：豆包桌面版文本对话与事件流转发。
+- `server/providers/cloudflare/`：Workers AI 凭据校验、文本模型目录和 OpenAI 兼容转发。
 - `src/providers/`：各渠道独立的配置表单。
 - `data/state.json`：管理密码哈希、渠道凭据、客户端密钥哈希及权限。
 - `data/usage.sqlite`：请求记录、累计计数、周期配额和模型检测结果；配置与用量分开保存，转发请求不重写配置文件。

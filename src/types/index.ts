@@ -1,11 +1,13 @@
-export type ProviderType = 'workbuddy' | 'openrouter' | 'zai'
+export type ProviderType = 'workbuddy' | 'openrouter' | 'zai' | 'doubao' | 'cloudflare'
 export interface ModelMapping { id: string; upstream: string }
 export interface Provider {
   id: string; slug: string; name: string; type: ProviderType; enabled: boolean; priority: number
   baseUrl: string; proxy: string; proxyAuthenticated?: boolean; timeoutMs: number; models: ModelMapping[]
   accessToken?: string; refreshToken?: string; accessTokenSet?: boolean; refreshTokenSet?: boolean
   userId?: string; uin?: string; expiresAt?: number | null; clientVersion?: string; userAgent?: string; systemPrompt?: string
-  apiKey?: string; apiKeySet?: boolean; referer?: string; title?: string; autoModelId?: string
+  apiKey?: string; apiKeySet?: boolean; accountId?: string; referer?: string; title?: string; autoModelId?: string
+  cookie?: string; cookieSet?: boolean; botId?: string; deviceId?: string; webId?: string; fp?: string; chromiumVersion?: string
+  pcVersion?: string; versionCode?: number; runtimeVersion?: string; deepThink?: boolean
   freeModels?: string[]; fetchFreeModels?: boolean; trackLatency?: boolean; modelTimeoutMs?: number
   createdAt?: number; updatedAt?: number; clearSecrets?: string[]
   headerTimeoutMs?: number; firstTokenTimeoutMs?: number; idleTimeoutMs?: number

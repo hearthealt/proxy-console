@@ -52,7 +52,7 @@ const columns = computed<DataTableColumns<Row>>(() => [
   { title: '首字延迟', key: 'first', width: 120, render: r => duration(r.result?.firstTokenMs) },
   { title: '耗时', key: 'duration', width: 120, render: r => duration(r.result?.durationMs) },
   { title: '状态码', key: 'code', width: 90, render: r => r.result?.status ?? '—' },
-  { title: '失败原因', key: 'error', width: 180, render: r => errorLabel(r.result?.errorCode || undefined) },
+  { title: '失败原因', key: 'error', width: 180, render: r => errorLabel(r.result?.errorCode, r.result?.status) },
   { title: '检测时间', key: 'ts', width: 180, render: r => date(r.result?.ts) },
   { title: '操作', key: 'actions', width: 85, fixed: 'right', render: r => h(NButton, { size: 'small', quaternary: true, disabled: busy.value || remoteRunning.value || !provider.value?.enabled, onClick: () => test([r.id]) }, { default: () => '检测' }) },
 ])

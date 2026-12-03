@@ -92,7 +92,8 @@ export function normalizeProvider(input, previous) {
   }
   requireThat(p.name.length > 0 && p.name.length <= 80, '名称为必填项，最多 80 字');
   if (Object.hasOwn(input, 'models')) p.models = input.models;
-  requireThat(Array.isArray(p.models) && p.models.length > 0 && p.models.length <= 500, '请配置 1–500 个模型映射');
+  const minModels = !p.enabled && definition.allowEmptyModelDraft ? 0 : 1;
+  requireThat(Array.isArray(p.models) && p.models.length >= minModels && p.models.length <= 500, `请配置 ${minModels}–500 个模型映射`);
   p.models = p.models.map(m => {
     requireThat(m && typeof m.id === 'string' && typeof m.upstream === 'string', '模型映射无效');
     const id = text(m.id, 200), upstream = text(m.upstream, 200);
