@@ -16,67 +16,63 @@ const defaults = computed(() => props.types.find(item => item.type === selected.
 </script>
 
 <template>
-  <DataWorkspace class="channel-guide" aria-label="渠道接入">
-    <template #toolbar>
-      <nav class="channel-guide-tabs" aria-label="选择渠道类型">
-        <a v-for="type in types" :key="type" :href="channelGuideHref(type)" :aria-current="selected === type ? 'page' : undefined">{{ channelGuides[type].label }}</a>
-      </nav>
-    </template>
-    <div class="guide-columns">
-      <section aria-labelledby="guide-credential-title">
-        <h2 id="guide-credential-title">怎么获取凭据</h2>
-        <p v-if="guide.credentialNotice" class="guide-access-note">{{ guide.credentialNotice }}</p>
-        <div v-for="flow in guide.credentialFlows" :key="flow.links[0].href" class="guide-flow">
-          <h3 v-if="flow.title">{{ flow.title }}</h3>
-          <div class="guide-links">
-            <n-button v-for="link in flow.links" :key="link.href" tag="a" :href="link.href" target="_blank" rel="noopener noreferrer" size="small" secondary type="primary">
+  <div class="channel-guide">
+    <nav class="local-nav channel-guide-tabs" aria-label="选择渠道类型">
+      <a v-for="type in types" :key="type" :href="channelGuideHref(type)" :aria-current="selected === type ? 'page' : undefined">{{ channelGuides[type].label }}</a>
+    </nav>
+    <DataWorkspace aria-label="接入步骤">
+      <div class="guide-columns">
+        <section aria-labelledby="guide-credential-title">
+          <h2 id="guide-credential-title">怎么获取凭据</h2>
+          <p v-if="guide.credentialNotice" class="guide-access-note">{{ guide.credentialNotice }}</p>
+          <div v-for="flow in guide.credentialFlows" :key="flow.links[0].href" class="guide-flow">
+            <h3 v-if="flow.title">{{ flow.title }}</h3>
+            <div class="guide-links">
+              <n-button v-for="link in flow.links" :key="link.href" tag="a" :href="link.href" target="_blank" rel="noopener noreferrer" size="small" secondary type="primary">
+                {{ link.label }}<template #icon><n-icon :component="ArrowUpRight" /></template>
+              </n-button>
+            </div>
+            <ol class="guide-steps"><li v-for="step in flow.steps" :key="step">{{ step }}</li></ol>
+          </div>
+          <h3 class="guide-field-title">拿到后填哪里</h3>
+          <dl class="guide-fields">
+            <div v-for="field in guide.fields" :key="field.name">
+              <dt>{{ field.name }}<span :class="{ required: field.required }">{{ field.required ? '启用必填' : '选填' }}</span></dt>
+              <dd>{{ field.description }}</dd>
+            </div>
+          </dl>
+        </section>
+        <section aria-labelledby="guide-model-title">
+          <h2 id="guide-model-title">怎么获取模型 ID</h2>
+          <div v-if="guide.modelLinks?.length" class="guide-links">
+            <n-button v-for="link in guide.modelLinks" :key="link.href" tag="a" :href="link.href" target="_blank" rel="noopener noreferrer" size="small" secondary type="primary">
               {{ link.label }}<template #icon><n-icon :component="ArrowUpRight" /></template>
             </n-button>
           </div>
-          <ol class="guide-steps"><li v-for="step in flow.steps" :key="step">{{ step }}</li></ol>
-        </div>
-        <h3 class="guide-field-title">拿到后填哪里</h3>
-        <dl class="guide-fields">
-          <div v-for="field in guide.fields" :key="field.name">
-            <dt>{{ field.name }}<span :class="{ required: field.required }">{{ field.required ? '启用必填' : '选填' }}</span></dt>
-            <dd>{{ field.description }}</dd>
+          <ul class="guide-steps"><li v-for="step in guide.modelSteps" :key="step">{{ step }}</li></ul>
+          <div v-if="defaults.length" class="guide-defaults">
+            <h3>项目默认映射</h3>
+            <p>「上游模型」填平台提供的 ID；「模型 ID」是调用本站时使用的名称。</p>
+            <ul>
+              <li v-for="model in defaults" :key="model.id"><code>{{ model.id }}</code><template v-if="model.id !== model.upstream"> → <code>{{ model.upstream }}</code></template></li>
+            </ul>
           </div>
-        </dl>
-      </section>
-      <section aria-labelledby="guide-model-title">
-        <h2 id="guide-model-title">怎么获取模型 ID</h2>
-        <div v-if="guide.modelLinks?.length" class="guide-links">
-          <n-button v-for="link in guide.modelLinks" :key="link.href" tag="a" :href="link.href" target="_blank" rel="noopener noreferrer" size="small" secondary type="primary">
-            {{ link.label }}<template #icon><n-icon :component="ArrowUpRight" /></template>
-          </n-button>
-        </div>
-        <ul class="guide-steps"><li v-for="step in guide.modelSteps" :key="step">{{ step }}</li></ul>
-        <div v-if="defaults.length" class="guide-defaults">
-          <h3>项目默认映射</h3>
-          <p>「上游模型」填平台提供的 ID；「模型 ID」是调用本站时使用的名称。</p>
-          <ul>
-            <li v-for="model in defaults" :key="model.id"><code>{{ model.id }}</code><template v-if="model.id !== model.upstream"> → <code>{{ model.upstream }}</code></template></li>
-          </ul>
-        </div>
-      </section>
-    </div>
-    <template #footer>
-      <div class="guide-actions">
-        <n-button size="small" @click="emit('navigate', 'probes')">模型检测</n-button>
-        <n-button size="small" type="primary" @click="emit('navigate', 'providers')">配置渠道</n-button>
+        </section>
       </div>
-    </template>
-  </DataWorkspace>
+      <template #footer>
+        <div class="guide-actions">
+          <n-button size="small" @click="emit('navigate', 'probes')">模型检测</n-button>
+          <n-button size="small" type="primary" @click="emit('navigate', 'providers')">配置渠道</n-button>
+        </div>
+      </template>
+    </DataWorkspace>
+  </div>
 </template>
 
 <style scoped>
-.channel-guide-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 8px 12px; }
-.channel-guide-tabs a { display: grid; place-items: center; min-height: 36px; padding: 0 12px; border-radius: var(--radius-sm); color: var(--text-secondary); font-weight: 600; text-align: center; }
-.channel-guide-tabs a:hover { color: var(--accent); background: var(--surface-alt); }
-.channel-guide-tabs a[aria-current] { color: var(--accent); background: var(--accent-soft); }
-.channel-guide-tabs a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.guide-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-.guide-columns > section { min-width: 0; padding: 16px; }
+.channel-guide { display: grid; grid-template-columns: var(--local-nav-width) minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0; }
+.guide-columns { display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); }
+.guide-columns > section { min-width: 0; padding: 16px 20px; }
 .guide-columns > section + section { border-left: 1px solid var(--border); }
 .guide-columns h2, .guide-columns h3 { margin: 0; color: var(--text-strong); font-weight: 650; }
 .guide-columns h2 { font-size: 15px; }
@@ -100,13 +96,14 @@ const defaults = computed(() => props.types.find(item => item.type === selected.
 .guide-defaults ul { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; padding: 0; }
 .guide-defaults li { min-width: 0; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--surface-alt); overflow-wrap: anywhere; }
 .guide-actions { margin-inline-start: auto; }
-@media (max-width: 800px) {
+@media (max-width: 1150px) {
   .guide-columns { grid-template-columns: minmax(0, 1fr); }
   .guide-columns > section + section { border-left: 0; border-top: 1px solid var(--border); }
 }
-@media (max-width: 500px) {
-  .channel-guide-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; padding: 6px 8px; }
-  .channel-guide-tabs a { min-height: 40px; padding-inline: 6px; }
+@media (max-width: 900px) {
+  .channel-guide { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+@media (max-width: 640px) {
   .guide-columns > section { padding: 12px; }
 }
 </style>

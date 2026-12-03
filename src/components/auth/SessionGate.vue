@@ -36,10 +36,10 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
       <div class="login-mast"><h1 class="brand"><img class="brand-mark" :src="brandMark" alt="" width="32" height="32" /><span>模型驿站</span></h1></div>
       <div class="login-fields">
         <input class="visually-hidden" type="text" name="username" autocomplete="username" value="admin" readonly tabindex="-1" aria-label="管理员账号" />
-        <n-form-item label="管理密码">
-          <n-input v-model:value="password" type="password" show-password-on="click" :placeholder="initialized ? '输入管理密码' : '请设置至少 10 位管理密码'" :input-props="{ name: 'password', autocomplete: initialized ? 'current-password' : 'new-password', 'aria-label': '管理密码' }" @keydown.enter.prevent="login" />
+        <n-form-item label="管理密码" required>
+          <n-input v-model:value="password" type="password" show-password-on="click" :placeholder="initialized ? '输入管理密码' : '请设置至少 10 位管理密码'" :input-props="{ name: 'password', autocomplete: initialized ? 'current-password' : 'new-password', 'aria-label': '管理密码', 'aria-required': true }" @keydown.enter.prevent="login" />
         </n-form-item>
-        <n-form-item v-if="!initialized && canSetup" label="初始化码">
+        <n-form-item v-if="!initialized && canSetup" label="初始化码" required>
           <n-input v-model:value="setupToken" type="password" show-password-on="click" placeholder="本机服务终端显示的初始化码" :maxlength="128" :input-props="{ name: 'setup-code', autocomplete: 'one-time-code', 'aria-label': '初始化码', 'aria-required': true }" />
         </n-form-item>
         <n-button block type="primary" attr-type="submit" :loading="busy" :disabled="!password || (!initialized && (!canSetup || !setupToken.trim()))">{{ initialized ? '登录' : '设置密码' }}</n-button>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { NButton, NEmpty, NFormItem, NIcon, NInput, NInputNumber, NPopover, NSelect, NSwitch, NTab, NTabs, NTag, useMessage } from 'naive-ui'
-import { AdjustmentsHorizontal, Copy, Eraser, PlayerStop, Send } from '@vicons/tabler'
+import { NButton, NEmpty, NIcon, NInput, NInputNumber, NSelect, NSwitch, NTab, NTabs, NTag, useMessage } from 'naive-ui'
+import { Copy, Eraser, PlayerStop, Send } from '@vicons/tabler'
 import { copy } from '@/utils/clipboard'
 import { number, duration, money } from '@/utils/format'
 import { sendPlayground } from '@/api/playground'
@@ -77,21 +77,16 @@ onUnmounted(() => { mounted = false; controller?.abort(); if (ticker) clearInter
 <template>
   <div class="playground-page">
     <div class="playground-workbench">
-      <div class="playground-connections">
+      <aside class="playground-connections" aria-label="调试配置">
         <label>密钥<n-select v-model:value="keyId" :disabled="busy" filterable :options="availableKeys.map(k => ({ label: k.name, value: k.id }))" placeholder="选择密钥" aria-label="调试密钥" /></label>
         <label>渠道<n-select v-model:value="providerId" :disabled="busy" clearable :options="channels.map(p => ({ label: p.name, value: p.id }))" placeholder="自动路由" aria-label="调试渠道" /></label>
         <label>模型<n-select v-model:value="model" :disabled="busy" filterable :options="models" placeholder="选择模型" aria-label="调试模型" /></label>
-      </div>
+        <label class="playground-limit">输出上限<n-input-number v-model:value="maxTokens" :disabled="busy" :min="1" :max="32768" :show-button="false" :input-props="{ autocomplete: 'off', 'aria-label': '调试输出上限' }" /></label>
+        <label class="parameter-toggle"><span>流式输出</span><n-switch v-model:value="stream" :disabled="busy" size="small" aria-label="调试流式输出" /></label>
+      </aside>
       <section class="playground-editor" aria-label="调试消息">
         <div class="playground-pane-toolbar">
           <label for="playground-prompt" class="pane-field-label">消息</label>
-          <n-popover trigger="click" placement="bottom-end" :show-arrow="false">
-            <template #trigger><n-button size="small" quaternary :disabled="busy"><template #icon><n-icon :component="AdjustmentsHorizontal" /></template>参数</n-button></template>
-            <div class="playground-parameters">
-              <n-form-item label="输出上限" :show-feedback="false"><n-input-number v-model:value="maxTokens" :disabled="busy" :min="1" :max="32768" :input-props="{ autocomplete: 'off', 'aria-label': '调试输出上限' }" /></n-form-item>
-              <div class="parameter-toggle"><span>流式输出</span><n-switch v-model:value="stream" :disabled="busy" aria-label="调试流式输出" /></div>
-            </div>
-          </n-popover>
         </div>
         <n-input v-model:value="prompt" type="textarea" class="playground-prompt" :disabled="busy" :resizable="false" placeholder="输入消息" :input-props="{ id: 'playground-prompt', autocomplete: 'off' }" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
         <div class="playground-editor-footer">
@@ -127,26 +122,28 @@ onUnmounted(() => { mounted = false; controller?.abort(); if (ticker) clearInter
 
 <style scoped>
 .playground-page { display: grid; gap: 16px; min-width: 0; }
-.playground-connections {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.45fr);
-  grid-column: 1 / -1;
-  gap: 8px 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-}
-.playground-connections label { display: grid; gap: 6px; color: var(--text-secondary); font-size: 12px; font-weight: 500; min-width: 0; }
 .playground-workbench {
   display: grid;
-  grid-template-columns: minmax(256px, .85fr) minmax(0, 1.15fr);
-  grid-template-rows: auto 1fr;
+  grid-template-columns: 208px minmax(0, .83fr) minmax(0, 1.17fr);
   min-width: 0;
-  min-height: clamp(500px, calc(100dvh - 116px), 800px);
+  min-height: clamp(480px, calc(100dvh - 112px), 760px);
   border: 1px solid var(--border);
   background: var(--surface);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
+.playground-connections {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-right: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+.playground-connections label { display: grid; min-width: 0; gap: 4px; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+.playground-connections .parameter-toggle { display: flex; align-items: center; justify-content: space-between; min-height: 36px; }
+.playground-connections .playground-limit { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
 .playground-editor, .playground-result { display: flex; flex-direction: column; min-width: 0; }
 .playground-editor { border-right: 1px solid var(--border); }
 .playground-pane-toolbar { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-alt); }
@@ -156,34 +153,33 @@ onUnmounted(() => { mounted = false; controller?.abort(); if (ticker) clearInter
 .playground-prompt :deep(.n-input__textarea) { min-height: inherit; height: 100%; }
 .playground-prompt :deep(.n-input__textarea-el) { min-height: inherit; height: 100%; padding: 16px; line-height: 1.8; }
 .playground-prompt:focus-within { box-shadow: inset 3px 0 var(--accent); }
-.playground-editor-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border-subtle); background: var(--surface-alt); }
-.playground-parameters { display: grid; width: min(230px, calc(100vw - 48px)); gap: 16px; padding: 4px; }
-.playground-parameters :deep(.n-input-number) { width: 100%; }
-.parameter-toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 12px; color: var(--muted); }
+.playground-editor-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 60px; padding: 10px 16px; border-top: 1px solid var(--border-subtle); background: var(--surface-alt); }
 .playground-pane-toolbar > :deep(.n-tabs) { flex: 1; min-width: 0; }
 .playground-result-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .playground-result-actions :deep(.n-tag) { margin-right: 6px; }
 .playground-result-body { display: flex; flex: 1; min-height: 300px; max-height: 65dvh; overflow: auto; }
 .playground-response-text { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; font: inherit; line-height: 1.8; color: var(--text-strong); }
 .playground-empty { margin: auto; padding: 30px 12px; }
-.playground-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding: 12px 16px; margin: 0; background: var(--surface-alt); border-top: 1px solid var(--border-subtle); }
+.playground-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; min-height: 60px; align-items: center; padding: 10px 16px; margin: auto 0 0; background: var(--surface-alt); border-top: 1px solid var(--border-subtle); }
 .playground-metrics dt { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
 .playground-metrics dd { margin: 0; color: var(--text-strong); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-@media (max-width: 1150px) { .playground-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 800px) {
-  .playground-workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; min-height: 0; }
-  .playground-editor { border-right: 0; border-bottom: 1px solid var(--border); }
-  .playground-prompt { min-height: 200px; }
-  .playground-result-body { min-height: 260px; max-height: 60dvh; }
-  .playground-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1130px) {
+  .playground-workbench { grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); }
+  .playground-connections { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.3fr) minmax(88px, .65fr) auto; align-items: end; border-right: 0; border-bottom: 1px solid var(--border); padding: 12px 16px; }
+  .playground-connections .playground-limit { margin: 0; padding: 0; border: 0; }
+  .playground-connections .parameter-toggle { gap: 8px; }
 }
-@media (max-width: 650px) {
-  .playground-page { gap: 12px; }
-  .playground-connections { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px; }
-  .playground-connections label:last-child { grid-column: 1 / -1; }
-  .playground-pane-toolbar { padding: 0 12px; gap: 8px; }
-  .playground-response-text { padding: 12px; }
-  .playground-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px; }
-  .playground-result-actions :deep(.n-tag) { margin-right: 2px; }
+@media (max-width: 800px) {
+  .playground-connections { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+  .playground-connections label { grid-column: span 2; }
+  .playground-connections label:nth-child(3) { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .playground-workbench { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .playground-editor { border-right: 0; border-bottom: 1px solid var(--border); }
+  .playground-pane-toolbar, .playground-editor-footer { padding-inline: 12px; }
+  .playground-prompt { min-height: 120px; }
+  .playground-result-body { min-height: 165px; }
+  .playground-metrics { gap: 6px 12px; padding-inline: 12px; }
 }
 </style>

@@ -67,9 +67,9 @@ function jump(id: string) {
 
 <template>
   <div class="docs-layout">
-    <nav class="docs-nav" aria-label="文档目录"><button v-for="section in sections" :key="section.id" :class="{ selected: activeSection === section.id }" @click="jump(section.id)">{{ section.label }}</button></nav>
+    <nav class="local-nav docs-nav" aria-label="文档目录"><button v-for="section in sections" :key="section.id" type="button" :aria-current="activeSection === section.id ? 'location' : undefined" @click="jump(section.id)">{{ section.label }}</button></nav>
     <div class="docs-content">
-      <div class="docs-quickstart">
+      <div class="docs-quickstart table-surface">
         <section id="docs-connect" class="doc-section">
           <div class="doc-section-bar"><h2>客户端配置</h2><n-tag size="small" :bordered="false">OpenAI 兼容</n-tag></div>
           <div class="doc-config-grid">

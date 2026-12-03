@@ -69,16 +69,18 @@ const columns: DataTableColumns<Provider> = [
 
 <template>
   <div ref="layout" class="view-stack providers-page">
-    <MetricStrip label="渠道概览" :items="[
-      { label: '已启用渠道', value: number(enabledCount), total: number(data.providers.length), icon: ArrowsShuffle },
-      { label: '聚合模型总数', value: number(totalModels), icon: Box },
-      { label: '熔断冷却中', value: number(coolingCount), icon: Activity, tone: coolingCount ? 'warning' : undefined },
-    ]" />
     <DataWorkspace aria-label="渠道列表">
+      <template #summary>
+        <MetricStrip label="渠道概览" :items="[
+          { label: '已启用渠道', value: number(enabledCount), total: number(data.providers.length), icon: ArrowsShuffle, tone: 'accent' },
+          { label: '聚合模型总数', value: number(totalModels), icon: Box },
+          { label: '熔断冷却中', value: number(coolingCount), icon: Activity, tone: coolingCount ? 'warning' : undefined },
+        ]" />
+      </template>
       <template #toolbar>
-        <div class="content-toolbar provider-toolbar">
+        <div class="content-toolbar registry-toolbar provider-toolbar">
           <div class="toolbar-controls provider-filters">
-            <n-input v-model:value="search" clearable class="search-input" placeholder="名称或标识" :input-props="{ autocomplete: 'off', 'aria-label': '搜索渠道' }"><template #prefix><n-icon :component="Search" /></template></n-input>
+            <n-input v-model:value="search" clearable class="search-input" placeholder="搜索渠道" :input-props="{ autocomplete: 'off', 'aria-label': '搜索渠道' }"><template #prefix><n-icon :component="Search" /></template></n-input>
             <n-select v-model:value="channelType" clearable class="compact-select" :options="typeOptions" placeholder="全部类型" aria-label="筛选渠道类型" />
             <n-select v-model:value="channelState" class="compact-select" :options="stateOptions" aria-label="筛选渠道状态" />
           </div>

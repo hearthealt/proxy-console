@@ -133,7 +133,7 @@ function importModels() {
 </script>
 
 <template>
-  <n-drawer :show="show" :width="600" :auto-focus="true" :mask-closable="!busy" :close-on-esc="!busy" @update:show="!$event && requestClose()">
+  <n-drawer class="console-drawer" :show="show" :width="600" :auto-focus="true" :mask-closable="!busy" :close-on-esc="!busy" @update:show="!$event && requestClose()">
     <n-drawer-content :title="provider ? '编辑渠道' : '添加渠道'" :closable="!busy" :native-scrollbar="false">
       <n-form class="compact-form" v-if="form" :model="form" :show-feedback="false" :disabled="busy" label-placement="top" autocomplete="off" @submit.prevent="save">
         <n-tabs v-model:value="activeTab" type="line" :animated="false" class="config-tabs">

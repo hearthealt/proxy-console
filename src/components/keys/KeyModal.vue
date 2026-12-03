@@ -59,7 +59,7 @@ async function rotate() {
       </template>
       <template v-else>
         <n-form class="compact-form" :model="form" :show-feedback="false" :disabled="busy" label-placement="top" autocomplete="off" @submit.prevent="save">
-          <n-tabs v-model:value="tab" type="line" :animated="false"><n-tab-pane name="access" tab="权限" display-directive="show"><div class="form-grid">
+          <n-tabs v-model:value="tab" class="config-tabs" type="line" :animated="false"><n-tab-pane name="access" tab="权限" display-directive="show"><div class="form-grid">
             <n-form-item class="span-2"><template #label>名称<span class="required-mark">*</span></template><n-input v-model:value="form.name" :maxlength="80" placeholder="如 桌面客户端" :input-props="{ autocomplete: 'off', 'aria-label': '密钥名称', 'aria-required': true }" /></n-form-item>
             <n-form-item class="span-2"><template #label>可用渠道<span v-if="item?.enabled !== false" class="required-mark">*</span></template><n-select v-model:value="form.providerIds" multiple placeholder="选择允许访问的渠道" aria-label="可用渠道" :aria-required="item?.enabled !== false" :options="providers.map(p => ({ label: p.name, value: p.id }))" /></n-form-item>
             <n-form-item label="模型白名单" class="span-2"><n-select v-model:value="form.modelAllowlist" multiple filterable tag :options="modelOptions" placeholder="留空允许全部模型" /></n-form-item>

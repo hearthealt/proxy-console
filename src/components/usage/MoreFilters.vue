@@ -2,7 +2,7 @@
 import { NDatePicker, NInput, NInputNumber, NSelect } from 'naive-ui'
 import { useConsoleStore } from '@/store/console'
 
-defineProps<{ includeProvider: boolean; includeModel: boolean }>()
+defineProps<{ includeProvider: boolean; includeModel: boolean; includeStatus: boolean }>()
 const { range, providerFilter, keyFilter, statusFilter, customRange, modelFilter, errorFilter, minDuration, maxDuration, sourceFilter, requestIdFilter, providerOptions, keyOptions } = useConsoleStore()
 const statusOptions = [{ label: '成功', value: 'success' }, { label: '失败', value: 'error' }, { label: '客户端断开', value: 'disconnected' }]
 </script>
@@ -12,7 +12,7 @@ const statusOptions = [{ label: '成功', value: 'success' }, { label: '失败',
     <label v-if="includeProvider">渠道<n-select v-model:value="providerFilter" :options="providerOptions" clearable filterable placeholder="全部渠道" aria-label="筛选渠道" /></label>
     <label v-if="includeModel">模型<n-input v-model:value="modelFilter" clearable placeholder="模型 ID" :input-props="{ autocomplete: 'off', 'aria-label': '筛选模型' }" /></label>
     <label>密钥<n-select v-model:value="keyFilter" :options="keyOptions" clearable filterable placeholder="全部密钥" aria-label="筛选密钥" /></label>
-    <label>结果<n-select v-model:value="statusFilter" :options="statusOptions" clearable placeholder="全部结果" aria-label="筛选结果" /></label>
+    <label v-if="includeStatus">结果<n-select v-model:value="statusFilter" :options="statusOptions" clearable placeholder="全部结果" aria-label="筛选结果" /></label>
     <label class="more-filter-span">来源<n-select v-model:value="sourceFilter" :options="[{ label: '客户端', value: 'client' }, { label: '在线调试', value: 'playground' }, { label: '模型检测', value: 'probe' }]" clearable placeholder="全部来源" aria-label="筛选请求来源" /></label>
     <label class="more-filter-span">请求 ID<n-input v-model:value="requestIdFilter" clearable :maxlength="100" placeholder="完整请求 ID" :input-props="{ autocomplete: 'off', 'aria-label': '筛选请求 ID' }" /></label>
     <label class="more-filter-span">错误码<n-input v-model:value="errorFilter" clearable placeholder="如 upstream_timeout" :input-props="{ autocomplete: 'off', 'aria-label': '筛选错误码' }" /></label>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NIcon, NSwitch, useMessage } from 'naive-ui'
-import { Copy, Logout, Menu2, Refresh, X } from '@vicons/tabler'
+import { ChevronRight, Copy, Logout, Menu2, Refresh, User, X } from '@vicons/tabler'
 import { signOut } from '@/api/auth'
 import { copy } from '@/utils/clipboard'
 import { useConsoleRouter } from '@/router'
@@ -31,6 +31,7 @@ const baseUrl = window.location.origin + '/v1'
 let timer: ReturnType<typeof setInterval> | undefined, filterTimer: ReturnType<typeof setTimeout> | undefined, refreshRunning = false
 let queuedRefresh: { feedback: boolean } | undefined, disposed = false
 
+const mainContent = ref<HTMLElement | null>(null)
 const mobileNav = ref(false), menuButton = ref<HTMLButtonElement | null>(null), closeButton = ref<HTMLButtonElement | null>(null)
 const mobileLayout = window.matchMedia('(max-width: 640px)')
 async function openNavigation() {
@@ -52,7 +53,7 @@ function trapNavigationFocus(event: KeyboardEvent) {
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
   if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
 }
-watch(active, () => { void closeNavigation(); window.scrollTo(0, 0) })
+watch([active, guideType], () => { void closeNavigation(); window.scrollTo(0, 0) })
 onMounted(() => mobileLayout.addEventListener('change', closeOnDesktop))
 onUnmounted(() => mobileLayout.removeEventListener('change', closeOnDesktop))
 
@@ -122,6 +123,7 @@ onUnmounted(() => { disposed = true; if (timer) clearInterval(timer); if (filter
 
 <template>
   <div class="console-shell">
+    <a class="skip-link" href="#console-main" @click.prevent="mainContent?.focus()">跳转到主内容</a>
     <button v-if="mobileNav" class="navigation-scrim" tabindex="-1" aria-label="关闭导航" @click="closeNavigation" />
     <aside id="console-navigation" class="sidebar" :class="{ 'sidebar-open': mobileNav }" @keydown.esc.stop="closeNavigation" @keydown.tab="trapNavigationFocus">
       <div class="sidebar-head">
@@ -143,7 +145,7 @@ onUnmounted(() => { disposed = true; if (timer) clearInterval(timer); if (filter
         </div>
       </nav>
       <div class="sidebar-bottom">
-        <div class="sidebar-user" title="管理员"><span class="user-avatar" aria-hidden="true">A</span><strong class="user-meta">管理员</strong></div>
+        <div class="sidebar-user" title="管理员"><span class="user-avatar" aria-hidden="true"><n-icon :component="User" :size="17" /></span><strong class="user-meta">管理员</strong></div>
         <button type="button" class="logout-btn" title="退出登录" aria-label="退出登录" @click="logout"><n-icon :component="Logout" :size="18" /></button>
       </div>
     </aside>
@@ -153,21 +155,23 @@ onUnmounted(() => { disposed = true; if (timer) clearInterval(timer); if (filter
         <div class="bar-left">
           <button ref="menuButton" class="mobile-menu" type="button" aria-label="打开导航" aria-controls="console-navigation" :aria-expanded="mobileNav" @click="openNavigation"><n-icon :component="Menu2" :size="21" /></button>
           <nav class="topbar-breadcrumb" aria-label="当前位置">
-            <span class="breadcrumb-root">{{ activeTab ? groupLabels[activeTab.group] : '' }}</span><span class="breadcrumb-sep" aria-hidden="true">/</span>
+            <span class="breadcrumb-root">{{ activeTab ? groupLabels[activeTab.group] : '' }}</span><n-icon class="breadcrumb-sep" :component="ChevronRight" :size="14" aria-hidden="true" />
             <h1 class="current-route-label">{{ active === 'providers' ? '渠道管理' : activeTab?.label }}</h1>
           </nav>
         </div>
-        <div class="connection-actions">
+        <div class="connection-actions" role="group" aria-label="网关与刷新">
           <button class="base-url" type="button" aria-label="复制 Base URL" :title="`复制网关入口：${baseUrl}`" @click="copyText(baseUrl)"><code>{{ baseUrl }}</code><n-icon :component="Copy" :size="16" /></button>
           <span class="service-status" role="status" :class="{ offline: connected === false, unknown: connected === null }" :title="updatedAt ? `最近刷新 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour12: false })}` : undefined">
             <i aria-hidden="true" /><span>{{ connected === null ? '连接中' : connected ? '已连接' : '连接中断' }}</span>
           </span>
-          <label class="refresh-toggle" title="自动刷新"><n-switch v-model:value="autoRefresh" size="small" aria-label="自动刷新" /><span>自动刷新</span></label>
-          <n-button quaternary size="small" class="refresh-button" :loading="refreshing" aria-label="刷新" title="刷新" @click="refresh(false, true)"><template #icon><n-icon :component="Refresh" :size="18" /></template></n-button>
+          <div class="refresh-controls">
+            <label class="refresh-toggle" title="自动刷新"><span>自动刷新</span><n-switch v-model:value="autoRefresh" size="small" aria-label="自动刷新" /></label>
+            <n-button quaternary size="small" class="refresh-button" :loading="refreshing" aria-label="刷新" title="刷新" @click="refresh(false, true)"><template #icon><n-icon :component="Refresh" :size="18" /></template></n-button>
+          </div>
         </div>
       </header>
 
-      <main class="workspace-body">
+      <main id="console-main" ref="mainContent" class="workspace-body" tabindex="-1">
         <div class="workspace-stage">
           <ProvidersView v-if="active === 'providers'" @edit="editProvider" @navigate="navigate" />
           <KeysView v-else-if="active === 'keys'" @edit="editKey" />

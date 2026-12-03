@@ -361,12 +361,23 @@ try {
   await noOverflow('手机渠道抽屉');
   await evaluate("document.querySelector('.n-drawer .n-base-close').click()");
   await navigate('API Keys');
-  await waitFor("document.body.textContent.includes('桌面客户端')", '手机密钥');
-  await fixedActions('手机密钥');
+  await waitFor("document.querySelector('.key-list')?.textContent.includes('桌面客户端')", '手机密钥分字段列表');
+  await evaluate("document.querySelector('.key-list summary').click()");
+  assert.ok(await evaluate("document.querySelector('.key-list details[open]').textContent.includes('每分钟上限')"), '手机密钥仍保留额度和用量');
+  await noOverflow('手机密钥展开');
   await screenshot('ui-keys-mobile');
+  await evaluate("document.querySelector('.key-list [aria-label=编辑]').click()");
+  await waitFor("!!document.querySelector('.key-modal')", '手机密钥可编辑');
+  await press('.key-modal button', '取消');
   await navigate('请求记录');
-  await waitFor("document.querySelectorAll('.n-data-table-tbody tr').length >= 10", '手机请求');
-  await evaluate("document.querySelectorAll('.n-data-table-tbody tr')[8].querySelector('button').click()");
+  await waitFor("document.querySelectorAll('.request-list li').length >= 10", '手机请求分字段列表');
+  await evaluate("document.querySelector('[aria-label=选择显示字段]').click()");
+  await waitFor("!!document.querySelector('.column-options')", '手机可自定义请求字段');
+  await press('.column-options .n-checkbox', '状态码');
+  await waitFor("Array.from(document.querySelectorAll('.request-list li:first-child dt')).some(field => field.textContent === '状态码')", '手机请求保留字段配置');
+  await press('.column-options .n-checkbox', '状态码');
+  await evaluate("document.querySelector('[aria-label=选择显示字段]').click()");
+  await evaluate("document.querySelectorAll('.request-list li')[8].querySelector('[aria-label=请求详情]').click()");
   await waitFor("document.querySelector('.request-error-explanation')?.textContent.includes('客户端关闭了连接')", '客户端断开说明');
   await screenshot('ui-request-disconnected');
   await evaluate("document.querySelector('.n-drawer .n-base-close').click()");
@@ -432,6 +443,11 @@ try {
   }
   await selectOption('筛选渠道类型', 'OpenRouter');
   await waitFor("document.querySelectorAll('.provider-name').length === 1 && document.querySelector('.provider-name').textContent === 'OpenRouter'", '渠道类型筛选');
+  await fill('[aria-label="搜索渠道"]', '不存在的渠道');
+  await waitFor("document.querySelector('.n-empty')?.textContent.includes('无匹配渠道')", '按名称搜索渠道');
+  await fill('[aria-label="搜索渠道"]', 'openrouter');
+  await waitFor("document.querySelector('.provider-name')?.textContent === 'OpenRouter'", '按标识搜索渠道');
+  await fill('[aria-label="搜索渠道"]', '');
   // 故意延迟返回保存前的渠道快照，验证保存时不会丢弃新的刷新。
   bootstrapBlocked = true;
   await evaluate("document.querySelector('.refresh-button').click()");
@@ -533,7 +549,7 @@ try {
   await screenshot('ui-key-rotation');
   await evaluate("Array.from(document.querySelectorAll('.key-modal button')).find(button=>button.textContent.trim()==='已保存').click()");
   await navigate('模型检测');
-  await waitFor("!!document.querySelector('.model-test-summary')", '模型检测页面');
+  await waitFor("!!document.querySelector('.model-tests-page .workspace-summary')", '模型检测页面');
   await waitFor("Array.from(document.querySelectorAll('.n-data-table-tr')).filter(row=>row.textContent.includes('429') && row.textContent.includes('上游限流')).length === 2", '模型检测显示新旧上游限流分类');
   await noOverflow('桌面模型检测');
   await screenshot('ui-model-tests-desktop');
@@ -545,6 +561,10 @@ try {
   await waitFor("document.querySelector('.playground-result .n-tag')?.textContent==='已完成'", '调试完成');
   await evaluate("document.querySelectorAll('.n-message .n-base-close').forEach(button=>button.click())");
   await noOverflow('桌面在线调试');
+  assert.ok(await evaluate(`(() => {
+    const [config, editor, result] = ['.playground-connections', '.playground-editor', '.playground-result'].map(selector => document.querySelector(selector).getBoundingClientRect());
+    return config.right <= editor.left && editor.right <= result.left && result.top === config.top;
+  })()`), '宽屏调试配置、编辑和结果并排');
   await screenshot('ui-playground-desktop');
   playgroundFailure = true;
   await evaluate("Array.from(document.querySelectorAll('.playground-editor-footer button')).find(button=>button.textContent.trim()==='发送').click()");
@@ -555,9 +575,10 @@ try {
   await navigate('设置');
   await waitFor("!!document.querySelector('.settings-layout')", '设置页面');
   await noOverflow('桌面设置');
+  assert.ok(await evaluate("document.querySelector('.settings-navigation').getBoundingClientRect().right <= document.querySelector('#settings-backups').getBoundingClientRect().left"), '设置导航与内容在宽屏并排');
   await screenshot('ui-settings-desktop');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
-  for (const [name, selector, screenshotName] of [['模型检测', '.model-test-summary', 'ui-model-tests-mobile'], ['在线调试', '#playground-prompt', 'ui-playground-mobile'], ['设置', '.settings-layout', 'ui-settings-mobile'], ['请求记录', '.usage-filter-bar', 'ui-requests-mobile']]) {
+  for (const [name, selector, screenshotName] of [['模型检测', '.model-tests-page .workspace-summary', 'ui-model-tests-mobile'], ['在线调试', '#playground-prompt', 'ui-playground-mobile'], ['设置', '.settings-layout', 'ui-settings-mobile'], ['请求记录', '.usage-filter-bar', 'ui-requests-mobile']]) {
     await navigate(name); await waitFor(`!!document.querySelector(${JSON.stringify(selector)})`, name + '手机页面');
     await noOverflow('320px ' + name); await screenshot(screenshotName);
   }
@@ -618,28 +639,36 @@ try {
     ['渠道', '.providers-page', 'providers'], ['API Keys', '[aria-label="密钥列表"]', 'keys'],
     ['渠道接入', '.channel-guide', 'channel-guide'],
     ['用量统计', '.usage-page', 'usage'], ['请求记录', '[aria-label="请求记录"].data-workspace', 'requests'],
-    ['模型检测', '.model-test-summary', 'probes'], ['在线调试', '.playground-workbench', 'playground'],
+    ['模型检测', '.model-tests-page .workspace-summary', 'probes'], ['在线调试', '.playground-workbench', 'playground'],
     ['设置', '.settings-navigation', 'settings'], ['使用文档', '.docs-layout', 'docs'],
   ];
-  for (const width of [320, 390, 1024, 1280, 1440]) {
+  const layoutWidths = [320, 390, 768, 1024, 1280, 1440, 1920];
+  for (const width of layoutWidths) {
     await cdp('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: 1, mobile: width < 640 });
     for (const [name, selector, route] of routes) {
       await navigate(name);
       await waitFor(`!!document.querySelector(${JSON.stringify(selector)}) && location.hash === '#${route}'`, `${width}px ${name} mounted`);
       await noOverflow(`${width}px ${name}`);
       assert.equal(await evaluate("document.querySelector('.connection-bar').offsetHeight"), 56, '顶栏高度稳定');
-      if (width === 1024 && route === 'providers') await fixedActions('1024px 渠道');
+      if (route === 'providers') {
+        assert.equal(await evaluate("document.querySelectorAll('.data-workspace > .workspace-summary .metric-item').length"), 3, '渠道概览与列表在同一工作区');
+        assert.ok(await evaluate(`(() => {
+          const scopes = ['.provider-toolbar .search-input', '.provider-toolbar .n-button', '.sidebar-bottom'];
+          return scopes.every(selector => { const el = document.querySelector(selector); if (!el.offsetWidth) return true; const rect = el.getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; });
+        })()`), '渠道搜索、新增和账号入口位于视口内');
+      }
+      if (width === 1024 && (route === 'providers' || route === 'keys')) await fixedActions('1024px ' + name);
     }
   }
   await cdp('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
   await navigate('设置');
-  await press('.settings-navigation .n-tabs-tab', '导入恢复');
+  await press('.settings-navigation button', '导入恢复');
   await waitFor("document.querySelector('.settings-import-form').offsetWidth > 0", '导入恢复标签');
   await noOverflow('320px 导入恢复设置');
-  await press('.settings-navigation .n-tabs-tab', '账号');
+  await press('.settings-navigation button', '账号');
   await waitFor("document.querySelector('.settings-account-form').offsetWidth > 0", '账号标签');
   await noOverflow('320px 账号设置');
-  console.log('9 个路由通过 320 / 390 / 1024 / 1280 / 1440px 布局和顶栏检查');
+  console.log(`${routes.length} 个路由通过 ${layoutWidths.join(' / ')}px 布局和顶栏检查`);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await navigate('渠道');
   providers[1].models = [...providers[0].models, { id: 'extra', upstream: 'extra' }];
