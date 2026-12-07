@@ -91,6 +91,8 @@ let bootstrapDelay = 0, bootstrapFailure = false, bootstrapRequests = 0, authent
 let bootstrapBlocked = false, resumeBootstrap;
 let keyRotationDelay = 0, requestQuery = '', playgroundFailure = false, testRequestFilters = false;
 const requestQueries = [];
+const providerPatches = [];
+let previewTraffic;
 const fixtureId = 'provider-ui-created';
 const cloudflareFixtureId = 'provider-ui-cloudflare';
 const cloudflareAccountId = '1234abcd'.repeat(4);
@@ -107,6 +109,7 @@ async function fulfill(id, status, body, type = 'application/json') {
 }
 events.set('Fetch.requestPaused', async ({ requestId, request }) => {
   const url = new URL(request.url);
+  if (previewTraffic && !url.pathname.startsWith('/assets/')) previewTraffic.push(`${request.method} ${url.pathname}`);
   if (url.origin !== 'http://ui.proxy.test') return cdp('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
   if (url.pathname === '/api/session') return fulfill(requestId, 200, { initialized, authenticated, canSetup: !initialized });
   if (url.pathname === '/api/login') return fulfill(requestId, 401, { error: { message: '测试密码错误' } });
@@ -167,7 +170,9 @@ events.set('Fetch.requestPaused', async ({ requestId, request }) => {
     const index = providers.findIndex(provider => provider.id === editableFixture);
     assert.ok(index >= 0, '夹具渠道存在');
     if (request.method === 'PATCH') {
-      const { name, enabled, models } = JSON.parse(request.postData);
+      const payload = JSON.parse(request.postData);
+      providerPatches.push({ id: editableFixture, payload });
+      const { name, enabled, models } = payload;
       if (name !== undefined) providers[index].name = name;
       if (enabled !== undefined) providers[index].enabled = enabled;
       if (models !== undefined) providers[index].models = models;
@@ -613,6 +618,8 @@ try {
   await waitFor(`${row}?.querySelector('.n-switch')?.getAttribute('aria-checked') === 'true'`, '渠道启用');
   assert.ok(await evaluate(`${row}.querySelector('[aria-label=删除]').disabled`), '启用渠道不能删除');
   await evaluate(`${row}.querySelector('.n-switch').click()`);
+  await waitFor("document.querySelector('.provider-disable-modal')?.textContent.includes('无有效 API Key')", '没有授权密钥的渠道也显示停用确认');
+  await press('.provider-disable-modal button', '确认停用');
   await waitFor(`${row}?.querySelector('.n-switch')?.getAttribute('aria-checked') === 'false'`, '渠道停用');
   await evaluate(`${row}.querySelector('[aria-label=删除]').click()`);
   await waitFor("document.querySelector('.n-popconfirm')?.textContent.includes('UI 编辑渠道')", '删除确认显示渠道名称');
@@ -819,12 +826,171 @@ try {
   await noOverflow('320px 账号设置');
   console.log(`${routes.length} 个路由通过 ${layoutWidths.join(' / ')}px 布局和顶栏检查`);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await navigate('用量统计');
+  await selectOption('时间范围', '近 7 天');
+  await fill('[aria-label=筛选模型]', 'deepseek');
+  async function drillDown(selector, name, filters) {
+    const start = requestQueries.length;
+    await press(selector, name);
+    await waitFor("location.hash === '#requests' && !!document.querySelector('.requests-table tbody td, .request-list li')", '排行跳转并拉取请求记录');
+    const requests = requestQueries.slice(start);
+    assert.equal(requests.length, 1, '钻取时只请求一次');
+    for (const [key, value] of Object.entries({ page: '1', range: '7d', ...filters })) assert.equal(requests[0].get(key), value, `钻取保留 ${key}`);
+  }
+  await drillDown('.ranking-table .ranking-name-link', 'WorkBuddy', { providerId: 'provider-0', model: 'deepseek' });
+  await navigate('用量统计');
+  await press('.ranking-toolbar .seg-pill', '模型');
+  await drillDown('.ranking-table .ranking-name-link', 'deepseek-v4.1-flash', { providerId: 'provider-0', model: 'deepseek-v4.1-flash' });
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await navigate('用量统计');
+  await press('.ranking-toolbar .seg-pill', '密钥');
+  await drillDown('.ranking-list .ranking-name-link', '桌面客户端', { providerId: 'provider-0', model: 'deepseek-v4.1-flash', keyId: 'client-1' });
+  await waitFor("document.querySelector('.active-filter-strip')?.textContent.includes('密钥: 桌面客户端')", '手机显示钻取筛选');
+  await evaluate("document.querySelector('[aria-label=更多筛选]').click()");
+  await press('.more-filter-actions button', '重置筛选');
+  await press('.more-filter-actions button', '完成');
+  console.log('用量排行按渠道、模型和密钥钻取，保留原有筛选并从请求首页加载');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await navigate('渠道');
   providers[1].models = [...providers[0].models, { id: 'extra', upstream: 'extra' }];
+  const metric = label => `Array.from(document.querySelectorAll('.metric-strip dt')).find(el=>el.textContent.trim()===${JSON.stringify(label)})?.closest('.metric-item')?.querySelector('.metric-number')?.firstChild?.textContent.trim()`;
+  await evaluate("document.querySelector('.refresh-button').click()");
+  await waitFor(`${metric('聚合模型总数')} === '3'`, '预览夹具已加载');
+  await evaluate("document.querySelectorAll('.n-message .n-base-close').forEach(button=>button.click())");
+  previewTraffic = [];
+  await press('.provider-toolbar button', '路由预览');
+  await waitFor("document.querySelectorAll('.route-preview-table tbody tr').length === 2", '同模型展示两个已授权渠道');
+  const first = await tableFields('.route-preview-table', 'WorkBuddy');
+  const second = await tableFields('.route-preview-table', 'OpenRouter');
+  assert.deepEqual([first['角色'], second['角色'], first['上游模型']], ['首选', '候补', 'deepseek-v4.1-flash']);
+  assert.deepEqual([first['地址标识'], second['地址标识']], ['workbuddy', 'openrouter'], '同名渠道可通过地址标识区分');
+  assert.equal(await evaluate("document.querySelector('.route-preview-modal').offsetWidth"), 860, '桌面弹窗限制宽度');
+  await waitFor("(() => { const modal = document.querySelector('.route-preview-modal'); return Math.abs(modal.getBoundingClientRect().width - modal.offsetWidth) < 0.5; })()", '弹窗打开动画结束');
+  await tableFits('.route-preview-table', '路由预览表格');
+  await screenshot('ui-route-preview-desktop');
+  await selectOption('预览请求入口', '/p/openrouter/v1');
+  await waitFor("document.querySelectorAll('.route-preview-table tbody tr').length === 1", '独立入口只展示指定渠道');
+  assert.equal((await tableFields('.route-preview-table', 'OpenRouter'))['角色'], '首选');
+  await selectOption('预览模型', 'extra');
+  await selectOption('预览请求入口', '/p/workbuddy/v1');
+  assert.equal((await tableFields('.route-preview-table', 'WorkBuddy'))['排除原因'], '渠道未配置此模型');
+  await evaluate('window.__autoRefresh()');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
+  await waitFor("document.querySelector('.route-preview-list')?.offsetWidth > 0", '路由预览窄屏使用分字段列表');
+  assert.ok(await evaluate("document.querySelector('.route-preview-modal').offsetWidth <= innerWidth - 24"), '手机弹窗保留边距');
+  await noOverflow('手机路由预览');
+  await screenshot('ui-route-preview-mobile');
+  assert.deepEqual(previewTraffic, [], '路由预览只用已加载数据，期间不产生任何业务请求');
+  previewTraffic = undefined;
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+  await waitFor("!document.querySelector('.route-preview-modal')", 'Esc 关闭路由预览');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  console.log('同模型路由预览、独立入口和只读行为检查通过');
+
+  // New flags and disable previews use only bootstrap data. The PATCH handler above only edits fixtures.
+  const beforeOperations = structuredClone({ providers, keys });
+  const mappings = ids => ids.map(id => ({ id, upstream: id }));
+  const impactModels = ['only-first', 'also-healthy', 'only-cooling', 'model-x', 'model-y', 'model-z'];
+  providers[0].models = mappings(['only-cooling']);
+  providers[0].health = { failures: 3, openUntil: Date.now() + 120000, lastError: 'upstream_timeout' };
+  providers[0].lastRefreshOk = false;
+  providers[0].lastRefreshError = '续期连接失败';
+  providers[1].models = mappings(['also-healthy']);
+  providers.push({
+    ...publicProvider(providerDefaults('cloudflare')), id: cloudflareFixtureId, name: '停用影响测试', slug: 'impact-check',
+    enabled: true, apiKeySet: true, accountId: cloudflareAccountId, models: mappings(impactModels),
+    quota: { kind: 'cloudflare', plan: 'paid', usedNeurons: 920, freeLimit: 10000, dailyLimit: 1000, remainingNeurons: 9080,
+      freeQuotaOnly: true, source: 'local', requestsToday: 4, resetAt: Date.now() + 120000, checkedAt: Date.now() },
+  });
+  keys[0].providerIds.push(cloudflareFixtureId);
+  await evaluate("document.querySelector('.refresh-button').click()");
+  await waitFor(`${metric('已启用渠道')} === '3'`, '渠道运维夹具已同步');
+  await evaluate(`(() => {
+    Array.from(document.querySelectorAll('.provider-toolbar button')).find(el => el.textContent.trim() === '重置')?.click();
+    document.querySelectorAll('.n-message .n-base-close').forEach(el => el.click());
+  })()`);
+  await selectOption('筛选渠道状态', '待处理 (2)');
+  await waitFor("document.querySelectorAll('.providers-table tbody tr').length === 2", '待处理排除正常渠道');
+  assert.equal((await tableFields('.providers-table', 'WorkBuddy'))['待处理原因'], '熔断冷却 +1');
+  const attentionButton = name => `document.querySelector('[aria-label^="${name} 待处理原因"]')`;
+  await evaluate(`${attentionButton('WorkBuddy')}.click()`);
+  await waitFor("document.querySelector('.provider-attention-details')?.textContent.includes('续期连接失败')", '待处理详情保留多个原因');
+  await evaluate(`${attentionButton('WorkBuddy')}.click()`);
+  await selectOption('筛选渠道类型', 'Cloudflare Workers AI');
+  await fill('[aria-label="搜索渠道"]', 'impact-check');
+  await waitFor("document.querySelectorAll('.providers-table tbody tr').length === 1", '待处理可与类型及标识筛选叠加');
+  await evaluate(`${attentionButton('停用影响测试')}.click()`);
+  await waitFor("document.querySelector('.provider-attention-details')?.textContent.includes('80 / 1,000 Neurons · 本站估算')", '显示实际保护余量，不误用免费套餐余量');
+  await evaluate(`${attentionButton('停用影响测试')}.click()`);
+  await evaluate("document.querySelector('[aria-label=卡片视图]').click()");
+  await waitFor("document.querySelector('.provider-grid')?.textContent.includes('余量偏低')", '桌面卡片呈现待处理原因');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 740, deviceScaleFactor: 1, mobile: true });
+  await waitFor("document.querySelector('.channel-list')?.textContent.includes('待处理原因')", '手机卡片呈现待处理原因');
+  await noOverflow('手机待处理渠道');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await waitFor("!!document.querySelector('[aria-label=表格视图]')", '恢复桌面渠道');
+  await evaluate("document.querySelector('[aria-label=表格视图]').click()");
+  await press('.provider-toolbar button', '重置');
+
+  const impactSwitch = `document.querySelector('[aria-label="启用 停用影响测试"]')`;
+  const openImpact = () => evaluate(`(() => { const button = ${impactSwitch}; button.focus(); button.click(); })()`);
+  const writesBeforeDisable = providerPatches.length;
+  await openImpact();
+  await waitFor("document.querySelectorAll('.disable-impact-table tbody tr').length === 5", '列表停用前显示按风险分页的影响');
+  const lost = await tableFields('.disable-impact-table', 'only-first');
+  assert.deepEqual(Object.values(lost), ['桌面客户端', keys[0].prefix, 'only-first', '无候补']);
+  assert.equal((await tableFields('.disable-impact-table', 'only-cooling'))['候补状态'], '候补均冷却');
+  assert.ok(await evaluate("document.querySelector('.disable-endpoint')?.textContent.includes('/p/impact-check/v1 停用后不可用')"), '预览独立入口影响');
+  await press('.disable-impact-pages .n-pagination-item', '2');
+  await waitFor("document.querySelector('.disable-impact-table tbody')?.textContent.includes('also-healthy')", '查看后续候补分页');
+  assert.equal((await tableFields('.disable-impact-table', 'also-healthy'))['候补状态'], '有候补');
+  await press('.disable-impact-pages .n-pagination-item', '1');
+  await screenshot('ui-provider-disable-desktop');
+  await tableFits('.disable-impact-table', '停用影响表格');
+  await press('.provider-disable-modal button', '取消');
+  await waitFor(`!document.querySelector('.provider-disable-modal') && ${impactSwitch}?.getAttribute('aria-checked') === 'true'`, '取消后开关仍开启');
+  assert.equal(providerPatches.length, writesBeforeDisable, '预览或取消不发送保存操作');
+
+  await openImpact();
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 740, deviceScaleFactor: 1, mobile: true });
+  await waitFor("document.querySelector('.disable-impact-list')?.offsetWidth > 0", '手机停用提示使用分字段列表');
+  await noOverflow('手机停用确认');
+  assert.ok(await evaluate("document.querySelector('.provider-disable-modal').offsetWidth <= innerWidth - 24"));
+  await screenshot('ui-provider-disable-mobile');
+  await evaluate("(() => { const button = Array.from(document.querySelectorAll('.provider-disable-modal button')).find(el => el.textContent.trim() === '确认停用'); button.click(); button.click(); })()");
+  await waitFor(`${impactSwitch}?.getAttribute('aria-checked') === 'false'`, '确认后停用渠道');
+  assert.deepEqual(providerPatches.slice(writesBeforeDisable), [{ id: cloudflareFixtureId, payload: { enabled: false } }], '连续确认不重复写入');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await waitFor("!!document.querySelector('.providers-table')", '恢复桌面表格');
+  await evaluate(`${impactSwitch}.click()`);
+  await waitFor(`${impactSwitch}?.getAttribute('aria-checked') === 'true'`, '重新启用无需预览');
+
+  await evaluate(`${impactSwitch}.closest('tr').querySelector('[aria-label=编辑]').click()`);
+  await waitFor("document.querySelector('.n-drawer [aria-label=渠道名称]')?.value === '停用影响测试'", '打开目标渠道编辑');
+  await fill('.n-drawer [aria-label=渠道名称]', '编辑后的草稿名称');
+  await evaluate("document.querySelector('[aria-label=渠道启用开关]').click()");
+  await press('.n-drawer .n-tabs-tab', `模型 (${impactModels.length})`);
+  await fill('.n-drawer [aria-label="模型 ID 1"]', 'draft-model');
+  const writesBeforeDrawer = providerPatches.length;
+  await press('.n-drawer button', '保存');
+  await waitFor("document.querySelector('.disable-impact-table tbody')?.textContent.includes('only-first')", '编辑抽屉按已保存模型预览影响');
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+  await waitFor("!document.querySelector('.provider-disable-modal') && document.querySelector('.n-drawer [aria-label=渠道名称]')?.value === '编辑后的草稿名称'", 'Esc 只关闭确认框，保留未保存编辑');
+  assert.equal(await evaluate("document.querySelector('.n-drawer [aria-label=渠道启用开关]').getAttribute('aria-checked')"), 'false');
+  assert.equal(providerPatches.length, writesBeforeDrawer, '抽屉取消确认不保存');
+  await press('.n-drawer button', '保存');
+  await press('.provider-disable-modal button', '确认停用并保存');
+  await waitFor("!document.querySelector('.n-drawer') && document.querySelector('[aria-label=\"启用 编辑后的草稿名称\"]')?.getAttribute('aria-checked') === 'false'", '确认后一次性保存停用及草稿');
+  assert.equal(providerPatches.length, writesBeforeDrawer + 1);
+  assert.equal(providerPatches.at(-1).payload.models[0].id, 'draft-model');
+  providers.splice(0, providers.length, ...beforeOperations.providers);
+  keys.splice(0, keys.length, ...beforeOperations.keys);
+  console.log('渠道待处理、停用影响（含窄屏和取消）、抽屉保存回归通过');
+
   providers[0].health = { failures: 3, openUntil: Date.now() + 10000, lastError: 'upstream_error' };
   keys[0].expiresAt = providers[0].health.openUntil;
   await evaluate("document.querySelector('.refresh-button').click()");
-  const metric = label => `Array.from(document.querySelectorAll('.metric-strip dt')).find(el=>el.textContent.trim()===${JSON.stringify(label)})?.closest('.metric-item')?.querySelector('.metric-number')?.firstChild?.textContent.trim()`;
   await waitFor(`${metric('聚合模型总数')} === '3' && ${metric('熔断冷却中')} === '1'`, '模型去重，冷却计数更新');
   await selectOption('筛选渠道类型', 'WorkBuddy');
   const coolingCells = await tableFields('.providers-page', '/p/workbuddy/v1');

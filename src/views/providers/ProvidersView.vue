@@ -11,9 +11,13 @@ import {
 import MetricStrip from '@/components/ui/MetricStrip.vue'
 import DataWorkspace from '@/components/ui/DataWorkspace.vue'
 import AdaptiveDataTable from '@/components/ui/AdaptiveDataTable.vue'
+import ProviderAttentionReasons from '@/components/providers/ProviderAttentionReasons.vue'
+import ProviderDisableConfirm from '@/components/providers/ProviderDisableConfirm.vue'
+import RoutePreview from '@/components/providers/RoutePreview.vue'
 import { updateProvider, deleteProvider, resetProvider } from '@/api/providers'
 import { date, shortDate, number } from '@/utils/format'
 import { cloudflarePlanLabel, cloudflareQuotaSource, codingPlanUsageUrl } from '@/utils/provider-quota'
+import { isProviderCooling, providerAttention, type ProviderAttention } from '@/utils/provider-operations'
 import { useConsoleStore } from '@/store/console'
 import { preference } from '@/store/preferences'
 import { useTableActions } from '@/composables/useTableActions'
@@ -25,15 +29,27 @@ const { data, now, loading, pending, inspectQuota } = useConsoleStore()
 const { run, copyText, actionButton, deleteButton } = useTableActions()
 
 const search = ref('')
-const channelState = preference('channelState', 'all')
+const previewShow = ref(false)
+const disableProviderId = ref<string | null>(null)
+const channelState = preference<'all' | 'enabled' | 'disabled' | 'attention'>('channelState', 'all')
 const channelType = preference<string | null>('channelType', null)
 const viewMode = preference<'grid' | 'table'>('providerView', 'table')
 
-const stateOptions = [
+const attentionMode = computed(() => channelState.value === 'attention')
+const attention = computed(() => {
+  const reasonsById = new Map<string, ProviderAttention[]>()
+  for (const p of data.value.providers) {
+    const reasons = providerAttention(p, now.value)
+    if (reasons.length) reasonsById.set(p.id, reasons)
+  }
+  return reasonsById
+})
+const stateOptions = computed(() => [
   { label: '全部状态', value: 'all' },
+  { label: `待处理 (${number(attention.value.size)})`, value: 'attention' },
   { label: '启用', value: 'enabled' },
   { label: '停用', value: 'disabled' },
-]
+])
 const typeOptions = computed(() => data.value.types.map(t => ({ label: t.label, value: t.type })))
 const typeLabel = (type: string) => typeOptions.value.find(t => t.value === type)?.label ?? type
 
@@ -48,7 +64,7 @@ const compact = computed(() => width.value > 0 && width.value < 700)
 const page = ref(1)
 const pageSize = 12
 
-const isCooling = (p: Provider) => Boolean(p.health?.openUntil && p.health.openUntil > now.value)
+const isCooling = (p: Provider) => isProviderCooling(p, now.value)
 const coolingSeconds = (p: Provider) => p.health?.openUntil ? Math.max(1, Math.ceil((p.health.openUntil - now.value) / 1000)) : 0
 
 const enabledCount = computed(() => data.value.providers.filter(p => p.enabled).length)
@@ -66,11 +82,18 @@ const channelSegments = computed(() => {
   ]
 })
 
-const filteredProviders = computed(() => data.value.providers.filter(p => (
-  (!search.value.trim() || `${p.name} ${p.slug} ${typeLabel(p.type)}`.toLowerCase().includes(search.value.trim().toLowerCase())) &&
-  (!channelType.value || p.type === channelType.value) &&
-  (channelState.value === 'all' || (channelState.value === 'enabled' ? p.enabled : !p.enabled))
-)))
+const filteredProviders = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  const state = channelState.value
+  return data.value.providers.filter(p => (
+    (!query || `${p.name} ${p.slug} ${typeLabel(p.type)}`.toLowerCase().includes(query)) &&
+    (!channelType.value || p.type === channelType.value) &&
+    (state === 'all' || (state === 'attention' ? attention.value.has(p.id) : p.enabled === (state === 'enabled')))
+  ))
+})
+const emptyDescription = computed(() => !data.value.providers.length ? '暂无渠道'
+  : attentionMode.value && !attention.value.size ? '暂无待处理渠道'
+  : '无匹配渠道')
 
 const pageCount = computed(() => Math.max(1, Math.ceil(filteredProviders.value.length / pageSize)))
 const visibleProviders = computed(() => filteredProviders.value.slice((page.value - 1) * pageSize, page.value * pageSize))
@@ -100,6 +123,19 @@ const typeCell = ({ row }: { row: Provider }) => h(
   { default: () => typeLabel(row.type) },
 )
 
+function changeChannelState(row: Provider, enabled: boolean) {
+  if (pending.value.has(row.id) || disableProviderId.value || enabled === row.enabled) return
+  if (enabled) void run(row.id, () => updateProvider(row.id, { enabled: true }))
+  else disableProviderId.value = row.id
+}
+
+function confirmDisable(id: string) {
+  if (disableProviderId.value !== id) return
+  disableProviderId.value = null
+  return run(id, () => updateProvider(id, { enabled: false }), '渠道已停用')
+}
+
+const attentionCell = ({ row }: { row: Provider }) => h(ProviderAttentionReasons, { providerName: row.name, reasons: attention.value.get(row.id) ?? [] })
 const stateCell = ({ row }: { row: Provider }) => h('div', { class: 'channel-state' }, [
   h(NSwitch, {
     size: 'small',
@@ -107,7 +143,7 @@ const stateCell = ({ row }: { row: Provider }) => h('div', { class: 'channel-sta
     loading: pending.value.has(row.id),
     disabled: pending.value.has(row.id),
     'aria-label': `启用 ${row.name}`,
-    onUpdateValue: enabled => run(row.id, () => updateProvider(row.id, { enabled })),
+    onUpdateValue: enabled => changeChannelState(row, enabled),
   }),
   h('span', { class: row.enabled ? 'state-on' : 'muted' }, row.enabled ? '启用' : '停用'),
 ])
@@ -225,8 +261,10 @@ const quotaColumns: DataTableBaseColumn<Provider>[] = [
   { title: '免费余量（N）', key: 'cloudflareRemaining', width: 108, align: 'right', render: row => row.quota?.kind === 'cloudflare' ? h(quotaCell, { row, table: true }) : '—' },
   { title: '5h 已用积分', key: 'codingUsed', width: 108, align: 'right', render: row => row.quota?.kind === 'zai_coding' ? h(quotaCell, { row, table: true }) : '—' },
 ]
+const attentionColumn: DataTableBaseColumn<Provider> = { title: '待处理原因', key: 'attention', width: 122, render: row => h(attentionCell, { row }) }
 const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
   { title: '名称', key: 'name', minWidth: 112, ellipsis: { tooltip: true }, sorter: (a, b) => a.name.localeCompare(b.name, 'zh-CN'), render: row => h(nameCell, { row }) },
+  ...(attentionMode.value ? [attentionColumn] : []),
   { title: '类型', key: 'type', minWidth: 118, ellipsis: { tooltip: true }, render: row => h(typeCell, { row }) },
   { title: '状态', key: 'enabled', width: 90, render: row => h(stateCell, { row }) },
   { title: '代理入口', key: 'endpoint', minWidth: 144, render: row => h(endpointCell, { row }) },
@@ -272,7 +310,7 @@ const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
               value: number(coolingCount),
               icon: coolingCount ? Bolt : Activity,
               tone: coolingCount ? 'warning' : 'positive',
-              sub: coolingCount ? '连续失败触发保护隔离，可立即手动解除' : '所有启用渠道处于健康可调度状态',
+              sub: coolingCount ? '连续失败触发保护隔离，可立即手动解除' : '当前无渠道处于冷却中',
               actionLabel: coolingCount ? '全部解除' : undefined,
               onAction: coolingCount ? resetAllCooling : undefined,
             },
@@ -334,6 +372,9 @@ const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
                 <span>卡片</span>
               </button>
             </div>
+            <n-button @click="previewShow = true">
+              <template #icon><n-icon :component="Route" /></template>路由预览
+            </n-button>
             <n-button type="primary" :disabled="!data.types.length" @click="emit('edit', null)">
               <template #icon><n-icon :component="Plus" /></template>添加渠道
             </n-button>
@@ -353,6 +394,7 @@ const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
               <typeCell :row="row" />
             </div>
             <dl class="channel-record-fields">
+              <div v-if="attentionMode" class="span-2"><dt>待处理原因</dt><dd><attentionCell :row="row" /></dd></div>
               <div><dt>状态</dt><dd><stateCell :row="row" /></dd></div>
               <div><dt>健康状态</dt><dd><healthCell :row="row" /></dd></div>
               <div class="span-2"><dt>代理入口</dt><dd><endpointCell :row="row" /></dd></div>
@@ -364,7 +406,7 @@ const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
             </dl>
           </li>
         </ul>
-        <n-empty v-else class="workspace-empty" :description="data.providers.length ? '无匹配渠道' : '暂无渠道'">
+        <n-empty v-else class="workspace-empty" :description="emptyDescription">
           <template #icon><n-icon :component="ArrowsShuffle" /></template>
           <template v-if="data.providers.length" #extra><n-button size="small" @click="clearFilters">清除筛选</n-button></template>
         </n-empty>
@@ -394,6 +436,11 @@ const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
                 </span>
               </div>
               <healthCell :row="row" />
+            </div>
+
+            <div v-if="attentionMode" class="pcard-endpoint-box">
+              <span class="pcard-field-label">待处理原因</span>
+              <attentionCell :row="row" />
             </div>
 
             <div class="pcard-endpoint-box">
@@ -427,7 +474,7 @@ const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
             </footer>
           </article>
         </div>
-        <n-empty v-else class="workspace-empty" :description="data.providers.length ? '无匹配渠道' : '暂无渠道'">
+        <n-empty v-else class="workspace-empty" :description="emptyDescription">
           <template #icon><n-icon :component="ArrowsShuffle" /></template>
           <template #extra>
             <n-button v-if="data.providers.length" size="small" @click="clearFilters">清除筛选</n-button>
@@ -448,7 +495,7 @@ const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
         :row-key="(p: Provider) => p.id"
       >
         <template #empty>
-          <n-empty :description="data.providers.length ? '无匹配渠道' : '暂无渠道'">
+          <n-empty :description="emptyDescription">
             <template #icon><n-icon :component="ArrowsShuffle" /></template>
             <template v-if="data.providers.length" #extra><n-button size="small" @click="clearFilters">清除筛选</n-button></template>
           </n-empty>
@@ -464,5 +511,7 @@ const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
         </button>
       </template>
     </DataWorkspace>
+    <RoutePreview v-model:show="previewShow" />
+    <ProviderDisableConfirm v-model:provider-id="disableProviderId" @confirm="confirmDisable" />
   </div>
 </template>

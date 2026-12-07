@@ -388,7 +388,7 @@ onUnmounted(() => {
           <ProvidersView v-if="active === 'providers'" @edit="editProvider" @navigate="navigate" />
           <KeysView v-else-if="active === 'keys'" @edit="editKey" />
           <ChannelGuideView v-else-if="active === 'channel-guide'" :provider-type="guideType" :types="data.types" @navigate="navigate" />
-          <UsageView v-else-if="active === 'usage'" />
+          <UsageView v-else-if="active === 'usage'" @navigate="navigate" />
           <RequestsView v-else-if="active === 'requests'" />
           <DocsView v-else-if="active === 'docs'" :providers="data.providers" @navigate="navigate" @create-key="editKey(null)" />
           <ModelTestsView v-else-if="active === 'probes'" :providers="data.providers" />

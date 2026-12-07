@@ -10,12 +10,13 @@ import { useElementWidth } from '@/composables/useElementWidth'
 import { useListSort } from '@/composables/useListSort'
 import { useTableColumns, type TableField } from '@/composables/useTableColumns'
 import { duration, number, rate, money } from '@/utils/format'
-import type { GroupSummary, Stats } from '@/types'
+import type { GroupSummary, Stats, UsageGroup } from '@/types'
 
 const props = defineProps<{ stats: Stats | null; loading: boolean }>()
-const dimensions = ['providers', 'models', 'keys'] as const
+const emit = defineEmits<{ 'view-requests': [group: UsageGroup, id: string] }>()
+const dimensions: UsageGroup[] = ['providers', 'models', 'keys']
 const labels = { providers: '渠道', models: '模型', keys: '密钥' }
-const group = ref<typeof dimensions[number]>('providers')
+const group = ref<UsageGroup>('providers')
 const search = ref('')
 const layout = ref<HTMLElement | null>(null)
 const width = useElementWidth(layout)
@@ -24,7 +25,7 @@ const page = ref(1)
 const pageSize = 10
 const filtered = computed(() => {
   const rows = props.stats?.[group.value] ?? [], query = search.value.trim().toLowerCase()
-  return query ? rows.filter(row => row.name.toLowerCase().includes(query)) : rows
+  return query ? rows.filter(row => (row.name || row.id).toLowerCase().includes(query)) : rows
 })
 
 const { sort, options, sorted } = useListSort(filtered, [
@@ -45,6 +46,19 @@ const rows = computed(() => sorted.value.slice((page.value - 1) * pageSize, page
 watch([group, search, sort], () => { page.value = 1 })
 watch(pageCount, count => { page.value = Math.min(page.value, count) })
 const emptyText = computed(() => search.value.trim() ? `无匹配的${labels[group.value]}数据` : '当前时间范围内暂无调用统计')
+
+const RankingName = ({ row }: { row: GroupSummary }) => {
+  const dimension = group.value
+  const name = row.name || (row.id === 'unknown' ? '未知' : row.id) || '—'
+  if (!row.id || (dimension === 'models' ? !row.name : row.id === 'unknown')) return h('strong', { class: 'provider-name' }, name)
+  return h('button', {
+    type: 'button',
+    class: 'ranking-name-link',
+    title: `查看 ${name} 的请求记录`,
+    'aria-label': `查看 ${name} 的请求记录`,
+    onClick: () => emit('view-requests', dimension, row.id),
+  }, name)
+}
 
 const Pair = (label: string, value: string) => h('span', { class: 'ranking-line' }, [h('span', label), h('b', value)])
 const RequestCount = ({ row: r }: { row: GroupSummary }) => h('div', { class: 'stacked-cell' }, [
@@ -78,7 +92,7 @@ const Cost = ({ row: r }: { row: GroupSummary }) => h('div', { class: 'stacked-c
 ])
 const defaultFields = ['requests', 'errors', 'disconnected', 'successRate', 'totalTokens', 'avgDurationMs', 'avgFirstTokenMs', 'cost']
 const fields = computed<TableField<GroupSummary>[]>(() => [
-  { title: labels[group.value], key: 'name', required: true, minWidth: 136, ellipsis: { tooltip: true }, render: r => h('strong', { class: 'provider-name' }, r.name) },
+  { title: labels[group.value], key: 'name', required: true, minWidth: 136, render: row => h(RankingName, { row }) },
   { title: '请求数', key: 'requests', width: 86, align: 'right', render: r => number(r.requests) },
   { title: '失败数', key: 'errors', width: 80, align: 'right', render: r => number(r.errors) },
   { title: '客户端断开', key: 'disconnected', width: 104, align: 'right', render: r => number(r.disconnected) },
@@ -122,7 +136,7 @@ const { columns, selection, options: columnOptions } = useTableColumns('usageRan
       <n-spin v-else :show="loading">
         <ul v-if="rows.length" class="compact-list ranking-list">
           <li v-for="row in rows" :key="row.id" class="compact-record">
-            <div class="compact-record-head"><strong>{{ row.name }}</strong><SuccessRate :row="row" /></div>
+            <div class="compact-record-head"><RankingName :row="row" /><SuccessRate :row="row" /></div>
             <dl class="compact-record-fields">
               <div><dt>请求</dt><dd><RequestCount :row="row" /></dd></div>
               <div><dt>Tokens</dt><dd><Tokens :row="row" /></dd></div>
@@ -140,3 +154,24 @@ const { columns, selection, options: columnOptions } = useTableColumns('usageRan
     </DataWorkspace>
   </div>
 </template>
+
+<style scoped>
+.usage-ranking :deep(.ranking-name-link) {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.usage-ranking :deep(.ranking-name-link:hover), .usage-ranking :deep(.ranking-name-link:focus-visible) { text-decoration: underline; }
+</style>

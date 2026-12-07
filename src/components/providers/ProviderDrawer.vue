@@ -13,17 +13,20 @@ import { useConsoleStore } from '@/store/console'
 import type { Bootstrap, Provider, ProviderQuota, ProviderType } from '@/types'
 import { providerForms } from '@/providers'
 import { useUnsaved } from '@/composables/useUnsaved'
+import ProviderDisableConfirm from './ProviderDisableConfirm.vue'
 
 const props = defineProps<{ show: boolean; provider: Provider | null; types: Bootstrap['types'] }>()
 const emit = defineEmits<{ 'update:show': [boolean]; saved: [] }>()
 
 const message = useMessage()
-const { inspectQuota } = useConsoleStore()
+const { data, inspectQuota } = useConsoleStore()
 const form = ref<Provider>({
   id: '', slug: '', name: '', type: 'workbuddy', enabled: false, priority: 10,
   baseUrl: '', proxy: '', timeoutMs: 600000, models: [],
 })
 const busy = ref(false)
+const disableProviderId = ref<string | null>(null)
+const closeBlocked = computed(() => busy.value || disableProviderId.value !== null)
 const quotaBusy = ref(false)
 const liveQuota = ref<ProviderQuota | undefined>(undefined)
 const modelSearch = ref('')
@@ -77,7 +80,7 @@ watch(() => [form.value.baseUrl, form.value.proxy, form.value.accountId, form.va
 
 const { markSaved, requestClose, dirty } = useUnsaved(
   () => JSON.stringify(form.value),
-  () => busy.value,
+  () => closeBlocked.value,
   () => emit('update:show', false),
 )
 
@@ -138,7 +141,7 @@ async function checkQuota() {
 }
 
 async function save() {
-  if (!form.value || busy.value) return
+  if (closeBlocked.value) return
   if (isCloudflare.value && !/^[a-f0-9]{32}$/i.test(form.value.accountId?.trim() || '')) {
     activeTab.value = 'connection'
     message.error('请填写 32 位 Cloudflare Account ID')
@@ -149,6 +152,21 @@ async function save() {
     message.error(isCloudflare.value ? '请填写对应账户的 Cloudflare API Token' : '请填写对应平台的 API Key')
     return
   }
+  const saved = data.value.providers.find(p => p.id === props.provider?.id)
+  if (saved?.enabled && !form.value.enabled) {
+    disableProviderId.value = saved.id
+    return
+  }
+  await saveProvider()
+}
+
+function confirmDisable(id: string) {
+  if (disableProviderId.value !== id || props.provider?.id !== id || form.value.enabled) return
+  disableProviderId.value = null
+  return saveProvider()
+}
+
+async function saveProvider() {
   busy.value = true
   try {
     const payload: Partial<Provider> = JSON.parse(JSON.stringify(form.value))
@@ -238,11 +256,11 @@ function addBlankModel() {
     :show="show"
     :width="720"
     :auto-focus="true"
-    :mask-closable="!busy"
-    :close-on-esc="!busy"
+    :mask-closable="!closeBlocked"
+    :close-on-esc="!closeBlocked"
     @update:show="!$event && requestClose()"
   >
-    <n-drawer-content :closable="!busy" :native-scrollbar="false">
+    <n-drawer-content :closable="!closeBlocked" :native-scrollbar="false">
       <template #header>
         <div class="drawer-title-bar">
           <span>{{ provider ? '编辑渠道' : '添加渠道' }}</span>
@@ -256,7 +274,7 @@ function addBlankModel() {
         class="compact-form"
         :model="form"
         :show-feedback="false"
-        :disabled="busy"
+        :disabled="closeBlocked"
         label-placement="top"
         autocomplete="off"
         @submit.prevent="save"
@@ -506,4 +524,5 @@ function addBlankModel() {
       </template>
     </n-drawer-content>
   </n-drawer>
+  <ProviderDisableConfirm v-model:provider-id="disableProviderId" save-changes @confirm="confirmDisable" />
 </template>

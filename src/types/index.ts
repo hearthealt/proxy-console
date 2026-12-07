@@ -71,6 +71,7 @@ export interface Summary {
   avgDurationMs: number | null; p95DurationMs: number | null; avgFirstTokenMs: number | null
 }
 export interface GroupSummary extends Summary { id: string; name: string }
+export type UsageGroup = 'providers' | 'models' | 'keys'
 export interface Stats extends Summary {
   buckets: { ts: number; requests: number; errors: number; disconnected?: number; tokens: number }[]
   providers: GroupSummary[]; keys: GroupSummary[]; models: GroupSummary[]

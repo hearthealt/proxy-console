@@ -1,7 +1,7 @@
 import { ref, watch } from 'vue'
 
 const choices: Record<string, string[]> = {
-  range: ['24h', '7d', '30d', 'all', 'custom'], channelState: ['all', 'enabled', 'disabled'],
+  range: ['24h', '7d', '30d', 'all', 'custom'], channelState: ['all', 'attention', 'enabled', 'disabled'],
   statusFilter: ['success', 'error', 'disconnected'], channelType: ['workbuddy', 'openrouter', 'zai', 'doubao', 'cloudflare'],
   keyState: ['enabled', 'disabled', 'expired'], sourceFilter: ['client', 'playground', 'probe'],
   providerView: ['grid', 'table'],

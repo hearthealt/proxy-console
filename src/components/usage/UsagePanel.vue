@@ -3,7 +3,6 @@ import { computed } from 'vue'
 import { ChartBar, CircleCheck, Stack2, Clock } from '@vicons/tabler'
 import UsageFilters from './UsageFilters.vue'
 import UsageTrend from './UsageTrend.vue'
-import UsageRanking from './UsageRanking.vue'
 import MetricStrip from '@/components/ui/MetricStrip.vue'
 import { duration, number, rate, money } from '@/utils/format'
 import type { Stats } from '@/types'
@@ -81,6 +80,6 @@ const tokenBreakdown = computed(() => {
       </aside>
     </section>
 
-    <UsageRanking :stats="stats" :loading="loading" />
+    <slot />
   </div>
 </template>

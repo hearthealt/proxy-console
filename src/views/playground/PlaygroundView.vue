@@ -194,7 +194,7 @@ onUnmounted(() => {
           :disabled="busy"
           clearable
           :options="channels.map(p => ({ label: p.name, value: p.id }))"
-          placeholder="自动按权重路由"
+          placeholder="按优先级自动路由"
           aria-label="调试渠道"
         />
       </label>

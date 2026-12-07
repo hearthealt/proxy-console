@@ -2,7 +2,7 @@ import { computed, inject, onScopeDispose, provide, ref, watch, type InjectionKe
 import { getBootstrap, getRequests, getStats } from '@/api/console'
 import { inspectProviderQuota } from '@/api/providers'
 import { preference } from './preferences'
-import type { Bootstrap, Stats, UsageRecord } from '@/types'
+import type { Bootstrap, Stats, UsageGroup, UsageRecord } from '@/types'
 import type { ConsoleRouteId } from '@/router'
 
 function createConsoleStore(active: Ref<ConsoleRouteId>) {
@@ -48,6 +48,15 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
   })
   const query = computed(() => `${appliedFilters.value}&page=${page.value}&pageSize=${pageSize}`)
   const viewRequest = computed(() => active.value === 'usage' || active.value === 'requests' ? `${active.value}:${query.value}` : '')
+  function applyUsageGroup(group: UsageGroup, id: string) {
+    if (group === 'providers') providerFilter.value = id
+    else if (group === 'keys') keyFilter.value = id
+    else modelFilter.value = id
+    // 路由切换立即应用全部筛选；等待请求期间不显示上次留下的记录。
+    page.value = 1
+    records.value = []
+    total.value = 0
+  }
   const providerOptions = computed(() => data.value.providers.map(p => ({ label: p.name, value: p.id })))
   const keyOptions = computed(() => data.value.keys.map(k => ({ label: k.name, value: k.id })))
   const now = ref(Date.now())
@@ -60,7 +69,11 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
   function scheduleClock() {
     clearTimeout(clock)
     let next = Infinity
-    for (const p of data.value.providers) if (p.health?.openUntil && p.health.openUntil > now.value) next = Math.min(next, p.health.openUntil)
+    for (const p of data.value.providers) {
+      if (p.health?.openUntil && p.health.openUntil > now.value) next = Math.min(next, p.health.openUntil)
+      const quota = p.quota
+      if (p.enabled && quota?.kind === 'cloudflare' && quota.resetAt > now.value) next = Math.min(next, quota.resetAt)
+    }
     for (const k of data.value.keys) if (k.expiresAt && k.expiresAt > now.value) next = Math.min(next, k.expiresAt)
     if (Number.isFinite(next)) clock = setTimeout(tick, Math.min(2_147_483_647, Math.max(1, next - Date.now())))
   }
@@ -116,7 +129,7 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
     return promise
   }
   const invalidate = () => { running?.controller.abort(); running = undefined; bootstrapGeneration++ }
-  return { data, now, loading, stats, records, total, page, pageSize, pending, autoRefresh, range, providerFilter, keyFilter, statusFilter, modelFilter, errorFilter, minDuration, maxDuration, customRange, sourceFilter, requestIdFilter, requestFields, query, viewRequest, providerOptions, keyOptions, inspectQuota, loadData, loadView, invalidate }
+  return { data, now, loading, stats, records, total, page, pageSize, pending, autoRefresh, range, providerFilter, keyFilter, statusFilter, modelFilter, errorFilter, minDuration, maxDuration, customRange, sourceFilter, requestIdFilter, requestFields, query, viewRequest, providerOptions, keyOptions, applyUsageGroup, inspectQuota, loadData, loadView, invalidate }
 }
 
 const consoleStoreKey: InjectionKey<ReturnType<typeof createConsoleStore>> = Symbol('consoleStore')
