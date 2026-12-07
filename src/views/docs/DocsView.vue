@@ -229,9 +229,9 @@ function jump(id: string) {
         <div class="doc-table-scroll">
           <n-table size="small" :bordered="false" :single-line="true" class="adaptive-doc-table">
             <colgroup>
-              <col style="width: 22%; min-width: 130px" />
-              <col style="width: 34%; min-width: 180px" />
-              <col style="width: 34%; min-width: 180px" />
+              <col style="width: 22%" />
+              <col />
+              <col />
               <col style="width: 84px" />
             </colgroup>
             <thead>

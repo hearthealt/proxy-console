@@ -14,20 +14,40 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
   const customRange = preference<[number, number] | null>('customRange', null)
   const sourceFilter = preference<string | null>('sourceFilter', null), requestIdFilter = preference('requestIdFilter', '')
   const requestFields = preference('requestFields', ['ts', 'providerName', 'keyName', 'model', 'ok', 'durationMs', 'totalTokens'])
-  const query = computed(() => {
-    const params = new URLSearchParams({ range: range.value, page: String(page.value), pageSize: '20' })
+  const pageSize = 20
+  const immediateFilters = computed(() => {
+    const params = new URLSearchParams({ range: range.value })
     if (providerFilter.value) params.set('providerId', providerFilter.value)
     if (keyFilter.value) params.set('keyId', keyFilter.value)
     if (statusFilter.value) params.set('status', statusFilter.value)
-    if (modelFilter.value) params.set('model', modelFilter.value)
-    if (errorFilter.value) params.set('errorCode', errorFilter.value)
     if (sourceFilter.value) params.set('source', sourceFilter.value)
-    if (requestIdFilter.value.trim()) params.set('id', requestIdFilter.value.trim())
-    if (minDuration.value != null) params.set('minDuration', String(minDuration.value))
-    if (maxDuration.value != null) params.set('maxDuration', String(maxDuration.value))
     if (range.value === 'custom' && customRange.value) { params.set('from', String(customRange.value[0])); params.set('to', String(customRange.value[1])) }
     return params.toString()
   })
+  const typedFilters = computed(() => {
+    const params = new URLSearchParams()
+    if (modelFilter.value) params.set('model', modelFilter.value)
+    if (errorFilter.value) params.set('errorCode', errorFilter.value)
+    if (requestIdFilter.value.trim()) params.set('id', requestIdFilter.value.trim())
+    if (minDuration.value != null) params.set('minDuration', String(minDuration.value))
+    if (maxDuration.value != null) params.set('maxDuration', String(maxDuration.value))
+    return params.toString()
+  })
+  const draftFilters = computed(() => [immediateFilters.value, typedFilters.value].filter(Boolean).join('&'))
+  const appliedFilters = ref(draftFilters.value)
+  let filterTimer: ReturnType<typeof setTimeout> | undefined
+  watch([active, immediateFilters, typedFilters], ([route, immediate], [lastRoute, lastImmediate]) => {
+    clearTimeout(filterTimer)
+    const apply = () => {
+      if (route === lastRoute && appliedFilters.value === draftFilters.value) return
+      page.value = 1
+      appliedFilters.value = draftFilters.value
+    }
+    if (route !== lastRoute || immediate !== lastImmediate) apply()
+    else filterTimer = setTimeout(apply, 350)
+  })
+  const query = computed(() => `${appliedFilters.value}&page=${page.value}&pageSize=${pageSize}`)
+  const viewRequest = computed(() => active.value === 'usage' || active.value === 'requests' ? `${active.value}:${query.value}` : '')
   const providerOptions = computed(() => data.value.providers.map(p => ({ label: p.name, value: p.id })))
   const keyOptions = computed(() => data.value.keys.map(k => ({ label: k.name, value: k.id })))
   const now = ref(Date.now())
@@ -46,7 +66,7 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
   }
   watch([data, now], scheduleClock)
   document.addEventListener('visibilitychange', tick)
-  onScopeDispose(() => { clearTimeout(clock); document.removeEventListener('visibilitychange', tick) })
+  onScopeDispose(() => { clearTimeout(clock); clearTimeout(filterTimer); document.removeEventListener('visibilitychange', tick) })
   const quotaRequests = new Map<string, ReturnType<typeof inspectProviderQuota>>()
   function inspectQuota(id: string) {
     const updatedAt = data.value.providers.find(p => p.id === id)?.updatedAt
@@ -57,7 +77,7 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
     quotaRequests.set(key, request)
     return request
   }
-  let generation = 0, bootstrapGeneration = 0
+  let bootstrapGeneration = 0
   async function loadData() {
     const current = ++bootstrapGeneration
     const result = await getBootstrap()
@@ -66,21 +86,37 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
     // 内容没变化时保留原对象，避免静默刷新引起表格重绘。
     if (JSON.stringify(result) !== JSON.stringify(data.value)) data.value = result
   }
-  async function loadView() {
-    const current = ++generation
-    if (active.value === 'usage') {
-      const result = await getStats(query.value)
-      if (current === generation) stats.value = result
-    } else if (active.value === 'requests') {
-      const result = await getRequests(query.value)
-      if (current !== generation) return
-      const lastPage = Math.max(1, Math.ceil(result.total / 20))
-      if (page.value > lastPage) { page.value = lastPage; return }
-      total.value = result.total; records.value = result.records
-    }
+  let running: { key: string; controller: AbortController; promise: Promise<void> } | undefined
+  function loadView() {
+    const key = viewRequest.value
+    if (key && running?.key === key) return running.promise
+    running?.controller.abort()
+    if (!key) { running = undefined; return Promise.resolve() }
+
+    const route = active.value, params = query.value
+    const controller = new AbortController()
+    const { signal } = controller
+    const current = () => !signal.aborted && key === viewRequest.value
+    const promise = (async () => {
+      if (route === 'usage') {
+        const result = await getStats(params, signal)
+        if (current()) stats.value = result
+      } else {
+        const result = await getRequests(params, signal)
+        if (!current()) return
+        total.value = result.total
+        const lastPage = Math.max(1, Math.ceil(result.total / pageSize))
+        if (page.value > lastPage) { page.value = lastPage; return }
+        records.value = result.records
+      }
+    })().catch(error => { if (current()) throw error }).finally(() => {
+      if (running?.controller === controller) running = undefined
+    })
+    running = { key, controller, promise }
+    return promise
   }
-  const invalidate = () => { generation++; bootstrapGeneration++ }
-  return { data, now, loading, stats, records, total, page, pending, autoRefresh, range, providerFilter, keyFilter, statusFilter, modelFilter, errorFilter, minDuration, maxDuration, customRange, sourceFilter, requestIdFilter, requestFields, query, providerOptions, keyOptions, inspectQuota, loadData, loadView, invalidate }
+  const invalidate = () => { running?.controller.abort(); running = undefined; bootstrapGeneration++ }
+  return { data, now, loading, stats, records, total, page, pageSize, pending, autoRefresh, range, providerFilter, keyFilter, statusFilter, modelFilter, errorFilter, minDuration, maxDuration, customRange, sourceFilter, requestIdFilter, requestFields, query, viewRequest, providerOptions, keyOptions, inspectQuota, loadData, loadView, invalidate }
 }
 
 const consoleStoreKey: InjectionKey<ReturnType<typeof createConsoleStore>> = Symbol('consoleStore')

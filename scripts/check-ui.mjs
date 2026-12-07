@@ -71,7 +71,12 @@ async function waitFor(expression, description) {
 const providers = ['workbuddy', 'openrouter'].map((type, i) => ({
   ...publicProvider(providerDefaults(type)), id: `provider-${i}`, slug: type, enabled: true, apiKeySet: type === 'openrouter', accessTokenSet: type === 'workbuddy', userId: type === 'workbuddy' ? 'demo-user' : '',
 }));
-const keys = [{ id: 'client-1', name: '桌面客户端', prefix: 'sk-pc-example…2026', enabled: true, providerIds: providers.map(p => p.id), expiresAt: null, rpm: 60, requestLimit: 10000, used: 238, createdAt: Date.now() }];
+const keys = [{
+  id: 'client-1', name: '桌面客户端', prefix: 'sk-pc-example…2026', enabled: true, providerIds: providers.map(p => p.id),
+  expiresAt: null, rpm: 60, requestLimit: 10000, used: 238, createdAt: Date.now(), active: 2, concurrency: 5,
+  dailyRequests: 100, monthlyRequests: 500, dailyTokens: 1000,
+  usage: { daily: { requests: 83, tokens: 380, cost: 0, unknownTokens: 0, unknownCost: 0 }, monthly: { requests: 238, tokens: 2120, cost: 0, unknownTokens: 0, unknownCost: 0 } },
+}];
 const records = Array.from({ length: 20 }, (_, i) => ({
   id: 'request-' + i, ts: Date.now() - i * 1800000, providerId: providers[i % 2].id, providerName: providers[i % 2].name,
   keyId: keys[0].id, keyName: keys[0].name, model: i % 2 ? 'openrouter/free' : 'deepseek-v4.1-flash', upstreamModel: i % 2 ? 'example/free-model' : 'deepseek-v4.1-flash',
@@ -84,7 +89,8 @@ const records = Array.from({ length: 20 }, (_, i) => ({
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 let bootstrapDelay = 0, bootstrapFailure = false, bootstrapRequests = 0, authenticated = true, initialized = true;
 let bootstrapBlocked = false, resumeBootstrap;
-let keyRotationDelay = 0, requestQuery = '', playgroundFailure = false;
+let keyRotationDelay = 0, requestQuery = '', playgroundFailure = false, testRequestFilters = false;
+const requestQueries = [];
 const fixtureId = 'provider-ui-created';
 const cloudflareFixtureId = 'provider-ui-cloudflare';
 const cloudflareAccountId = '1234abcd'.repeat(4);
@@ -124,7 +130,10 @@ events.set('Fetch.requestPaused', async ({ requestId, request }) => {
       assert.equal(body.apiKey, 'fixture-cloudflare-token');
       assert.equal(body.baseUrl, 'https://api.cloudflare.com/client/v4');
       assert.deepEqual(body.models, []);
-      const created = { ...publicProvider(providerDefaults(body.type)), name: body.name, accountId: body.accountId, apiKeySet: true, id: cloudflareFixtureId, slug: 'cloudflare' };
+      const created = {
+        ...publicProvider(providerDefaults(body.type)), name: body.name, accountId: body.accountId, apiKeySet: true, id: cloudflareFixtureId, slug: 'cloudflare',
+        quota: { kind: 'cloudflare', plan: 'paid', usedNeurons: 1250, remainingNeurons: 8750, freeLimit: 10000, dailyLimit: 10000, requestsToday: 42, source: 'cloudflare', resetAt: Date.now() + 60000 },
+      };
       providers.push(created);
       return fulfill(requestId, 201, created);
     }
@@ -171,7 +180,18 @@ events.set('Fetch.requestPaused', async ({ requestId, request }) => {
     }
   }
   if (url.pathname === '/api/stats') return fulfill(requestId, 200, aggregate(records));
-  if (url.pathname === '/api/requests') { requestQuery = url.search; return fulfill(requestId, 200, { total: records.length, records }); }
+  if (url.pathname === '/api/requests') {
+    requestQuery = url.search;
+    requestQueries.push(url.searchParams);
+    if (!testRequestFilters) return fulfill(requestId, 200, { total: records.length, records });
+    const model = url.searchParams.get('model'), page = Number(url.searchParams.get('page'));
+    if (!model) return fulfill(requestId, 200, { total: records.length * 2, records: records.map(row => page === 2 ? { ...row, id: `page2-${row.id}`, model: 'second-page-model' } : row) });
+    if (model === 'slow-filter') await new Promise(resolve => setTimeout(resolve, 900));
+    await fulfill(requestId, 200, { total: 1, records: [{ ...records[0], model }] }).catch(error => {
+      if (model !== 'slow-filter' || !/Invalid InterceptionId/.test(error.message)) throw error;
+    });
+    return;
+  }
   if (url.pathname === '/api/probes') return fulfill(requestId, 200, { records: probeRecords, running: false });
   if (url.pathname === '/api/backups') return fulfill(requestId, 200, { autoBackup: false, intervalHours: 24, retention: 7, passwordSet: false, lastError: null, files: [] });
   if (url.pathname === '/api/account') return fulfill(requestId, 200, { sessions: [{ id: 'session-current', createdAt: Date.now(), expires: Date.now() + 3600000, client: '127.0.0.1', current: true }] });
@@ -194,9 +214,11 @@ events.set('Log.entryAdded', ({ entry }) => { if (entry.text.includes('autocompl
 
 async function navigate(page) {
   await evaluate(`if (document.querySelector('.mobile-menu').offsetWidth) document.querySelector('.mobile-menu').click()`);
-  await waitFor(`document.querySelector('.nav-item[aria-label=${JSON.stringify(page)}]')?.offsetWidth > 0`, '导航可见');
-  await evaluate(`document.querySelector('.nav-item[aria-label=${JSON.stringify(page)}]').click()`);
-  await waitFor(`document.querySelector('.nav-item[aria-label=${JSON.stringify(page)}]').getAttribute('aria-current') === 'page' && !document.querySelector('.sidebar-open')`, '路由高亮');
+  const items = `Array.from(document.querySelectorAll('.nav-item[aria-label=${JSON.stringify(page)}]'))`;
+  const visible = `${items}.find(el => el.offsetWidth > 0 && getComputedStyle(el).visibility === 'visible')`;
+  await waitFor(`!!${visible}`, '导航可见');
+  await evaluate(`${visible}.click()`);
+  await waitFor(`${items}.some(el => el.getAttribute('aria-current') === 'page') && !document.querySelector('.sidebar-open')`, '路由高亮');
 }
 async function screenshot(name) {
   await new Promise(resolve => setTimeout(resolve, 250));
@@ -207,6 +229,32 @@ async function screenshot(name) {
 async function noOverflow(label) {
   const dimensions = await evaluate('({width:innerWidth, scroll:document.documentElement.scrollWidth})');
   assert.ok(dimensions.scroll <= dimensions.width + 1, `${label} 页面横向溢出：${JSON.stringify(dimensions)}`);
+}
+
+async function tableGeometry(selector) {
+  return evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const root = document.querySelector(${JSON.stringify(selector)});
+    const table = root.querySelector('table');
+    const extra = Math.max(0, root.scrollWidth - root.clientWidth, ...Array.from(root.querySelectorAll('.n-scrollbar-container'), el => el.scrollWidth - el.clientWidth));
+    resolve({ viewport: root.clientWidth, table: table.getBoundingClientRect().width, extra,
+      overflowing: extra ? Array.from(table.querySelectorAll('th, td')).filter(cell => cell.scrollWidth > cell.clientWidth + 1).slice(0, 5).map(cell => [cell.textContent.trim(), cell.clientWidth, cell.scrollWidth]) : [],
+      columns: Object.fromEntries(Array.from(table.querySelectorAll('thead th'), th => [th.textContent.trim(), th.getBoundingClientRect().width])) });
+  })))`);
+}
+
+async function tableFits(selector, label) {
+  const dims = await tableGeometry(selector);
+  assert.ok(Math.abs(dims.table - dims.viewport) <= 1 && dims.extra <= 1, `${label} 表格铺满且无需横向滚动：${JSON.stringify(dims)}`);
+  return dims;
+}
+
+async function tableFields(selector, rowText) {
+  return evaluate(`(() => {
+    const root = document.querySelector(${JSON.stringify(selector)});
+    const fields = Array.from(root.querySelectorAll('th.n-data-table-th'), th => th.textContent.trim());
+    const row = Array.from(root.querySelectorAll('.n-data-table-tbody tr')).find(r => r.textContent.includes(${JSON.stringify(rowText)}));
+    return Object.fromEntries(Array.from(row.cells, (cell, index) => [fields[index], cell.textContent.trim()]));
+  })()`);
 }
 
 try {
@@ -235,6 +283,11 @@ try {
   await waitFor("document.querySelector('.brand-mark').complete && document.querySelector('.brand-mark').naturalWidth > 0", '原创图标');
   await noOverflow('桌面渠道');
   await screenshot('ui-providers-desktop');
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await waitFor("document.activeElement?.classList.contains('cmd-input')", 'Ctrl+K 打开命令面板并聚焦搜索');
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+  await waitFor("!document.querySelector('.cmd-palette')", 'Esc 关闭快捷指令');
   console.log('桌面渠道列表检查通过');
   await evaluate("(()=>{const input=document.querySelector('[aria-label=搜索渠道]');input.value='OpenRouter';input.dispatchEvent(new Event('input',{bubbles:true}))})()");
   await waitFor("document.querySelectorAll('.provider-name').length===1 && document.querySelector('.provider-name').textContent==='OpenRouter'", '渠道搜索');
@@ -296,6 +349,25 @@ try {
   assert.ok(accountsJson === undefined && tokensJson === undefined, '不提交原始 JSON');
   await navigate('API Keys');
   await waitFor("document.body.textContent.includes('桌面客户端')", '密钥列表');
+  await waitFor("document.querySelector('.keys-table .quota-caption')?.textContent === '83%'", '进度取最高日配额用量');
+  const keyCells = await tableFields('.keys-table', '桌面客户端');
+  assert.deepEqual([keyCells['名称'], keyCells['密钥前缀'], keyCells['今日请求'], keyCells['今日费用'], keyCells['日配额进度'], keyCells['到期时间']], ['桌面客户端', keys[0].prefix, '83', '$0.00000', '83%', '长期有效'], '各密钥字段独占一个单元格');
+  assert.ok(await evaluate("!!document.querySelector('.keys-table .n-data-table-tbody [role=switch]')"), '启用状态仍可切换');
+  await evaluate("document.querySelector('[aria-label=选择密钥显示列]').click()");
+  for (const field of ['当前并发', '并发上限', '每分钟上限', '已用请求', '请求上限']) await press('.column-options .n-checkbox', field);
+  const keyExtraCells = await tableFields('.keys-table', '桌面客户端');
+  assert.deepEqual([keyExtraCells['当前并发'], keyExtraCells['并发上限'], keyExtraCells['每分钟上限'], keyExtraCells['已用请求'], keyExtraCells['请求上限']], ['2', '5', '60', '238', '10,000'], '并发、速率和累计请求单独成列');
+  assert.ok((await tableGeometry('.keys-table')).extra > 0, '选列较多时保留表格内部横向滚动');
+  await noOverflow('密钥增加显示列');
+  assert.ok(await evaluate("JSON.parse(localStorage.getItem('station:keyColumns')).includes('requestLimit')"), '记住选择的密钥列');
+  await press('.column-pop-head button', '恢复默认');
+  await evaluate("document.querySelector('[aria-label=选择密钥显示列]').click()");
+  assert.ok(await evaluate("document.querySelector('.keys-table .quota-fill').classList.contains('fill-warning')"));
+  await evaluate("document.querySelector('.keys-table .quota-cell button').click()");
+  await waitFor("document.querySelector('.quota-popover-grid')?.textContent.includes('238 / 500')", '展开每月配额明细');
+  await evaluate("document.querySelector('.keys-table .quota-cell button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await waitFor("document.querySelector('.keys-table .quota-cell button').getAttribute('aria-expanded') === 'false'", '键盘关闭配额明细');
+  await tableFits('.keys-table', '桌面密钥');
   await screenshot('ui-keys-desktop');
   await evaluate("Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim()==='生成 API Key').click()");
   await waitFor("!!document.querySelector('.key-modal')", '生成密钥弹窗');
@@ -305,14 +377,60 @@ try {
   await navigate('请求记录');
   await waitFor("document.querySelectorAll('.n-data-table-tbody tr').length >= 10", '请求列表');
   assert.equal(await evaluate("document.querySelectorAll('.n-data-table-th').length"), 8);
+  const requestsWide = await tableFits('.requests-table', '请求列表');
   await screenshot('ui-requests-desktop');
   await evaluate("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='详情').click()");
   await waitFor("Array.from(document.querySelectorAll('.request-details dt')).some(field => field.textContent === '缓存读取 Tokens')", '缓存请求详情');
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.request-details dt')).find(field=>field.textContent==='缓存读取 Tokens').nextElementSibling.textContent"), '48');
   await screenshot('ui-request-detail');
-  await evaluate("document.querySelector('.n-drawer .n-base-close').click()");
+  await waitFor("!!document.querySelector('.inline-inspector') && !document.querySelector('.n-drawer')", '桌面在列表旁内联检视');
+  const requestsSplit = await tableFits('.requests-table', '内联详情旁的请求列表');
+  assert.ok(requestsWide.columns['模型'] > requestsSplit.columns['模型'], '检视面板改变容器宽度时重排列宽');
+  assert.ok(Math.abs(requestsWide.columns['操作'] - requestsSplit.columns['操作']) <= 1, '操作列保持紧凑');
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))");
+  await waitFor("document.querySelector('.inline-inspector').textContent.includes('request-1')", '键盘切换下一条日志');
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await waitFor("!document.querySelector('.inline-inspector')", 'Esc 关闭内联检视');
+
+  testRequestFilters = true;
+  await evaluate("document.querySelector('[aria-label=刷新]').click()");
+  await waitFor("document.querySelector('.requests-page .workspace-footer')?.textContent.includes('共 40 条记录') && Array.from(document.querySelectorAll('.n-pagination-item')).some(el => el.textContent.trim() === '2')", '分页夹具加载');
+  await evaluate("Array.from(document.querySelectorAll('.n-pagination-item')).find(el => el.textContent.trim() === '2').click()");
+  await waitFor("document.querySelector('.requests-page .n-data-table-tbody').textContent.includes('second-page-model')", '查询第 2 页');
+  const filterStart = requestQueries.length;
+  await evaluate("document.querySelector('[aria-label=筛选模型]').focus()");
+  await fill('[aria-label=筛选模型]', 'slow-filter');
+  const filterDeadline = Date.now() + 4000;
+  while (!requestQueries.slice(filterStart).some(params => params.get('model') === 'slow-filter') && Date.now() < filterDeadline) await new Promise(resolve => setTimeout(resolve, 30));
+  assert.ok(requestQueries.slice(filterStart).some(params => params.get('model') === 'slow-filter'), '发出第一条筛选请求');
+  await fill('[aria-label=筛选模型]', 'new-filter');
+  await waitFor("document.querySelector('.requests-page .n-data-table-tbody').textContent.includes('new-filter')", '新筛选快速响应');
+  await new Promise(resolve => setTimeout(resolve, 950));
+  assert.deepEqual(requestQueries.slice(filterStart).map(params => [params.get('model'), params.get('page')]), [['slow-filter', '1'], ['new-filter', '1']], '每次筛选只请求第一页一次');
+  assert.ok(await evaluate("document.querySelector('.requests-page .n-data-table-tbody').textContent.includes('new-filter')"), '旧响应不会覆盖新筛选');
+  testRequestFilters = false;
+  await fill('[aria-label=筛选模型]', '');
   await navigate('用量统计');
-  await waitFor("!!document.querySelector('.usage-chart')", '用量统计');
+  await waitFor("!!document.querySelector('.usage-chart .chart-disconnected') && !!document.querySelector('.ranking-table tbody td')", '用量趋势单独显示客户端断开');
+  await tableFits('.ranking-table', '桌面用量排行');
+  const usageCells = await tableFields('.ranking-table', 'WorkBuddy');
+  assert.deepEqual([usageCells['请求数'], usageCells['失败数'], usageCells['客户端断开'], usageCells['平均耗时'], usageCells['平均首字延迟'], usageCells['已知费用（USD）']], ['10', '0', '1', '2.22 s', '418 ms', '$0.00000'], '计数、延迟和费用分别使用独立列');
+  await evaluate("document.querySelector('[aria-label=选择用量显示列]').click()");
+  for (const field of ['输入 Tokens', '费用已知样本数']) await press('.column-options .n-checkbox', field);
+  const usageExtraCells = await tableFields('.ranking-table', 'WorkBuddy');
+  assert.deepEqual([usageExtraCells['输入 Tokens'], usageExtraCells['费用已知样本数']], ['1,370', '10'], 'Token 细项和费用样本单独成列');
+  await press('.column-pop-head button', '恢复默认');
+  await evaluate("document.querySelector('[aria-label=选择用量显示列]').click()");
+  const chartGeometry = await evaluate("(() => { const svg = document.querySelector('.usage-chart'); return [svg.viewBox.baseVal.width, svg.getBoundingClientRect().width]; })()");
+  assert.ok(Math.abs(chartGeometry[0] - chartGeometry[1]) < 1, '图表使用绘图区实际宽度');
+  await evaluate("document.querySelector('.usage-chart .chart-disconnected').parentNode.querySelector('.chart-hit-slot').dispatchEvent(new PointerEvent('pointerenter'))");
+  await waitFor("Array.from(document.querySelectorAll('.chart-tooltip .tooltip-row')).some(el => el.firstChild.textContent === '客户端断开' && el.lastChild.textContent === '1')", '悬停显示真实断开数量');
+  await evaluate("(() => { const chart = document.querySelector('.chart-stage'); chart.focus(); chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); })()");
+  await waitFor("!!document.querySelector('.chart-tooltip[role=status]') && !!document.querySelector('.chart-crosshair')", '键盘检视趋势');
+  const firstBucket = await evaluate("document.querySelector('.tooltip-time').textContent");
+  await evaluate("document.querySelector('.chart-stage').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))");
+  assert.notEqual(await evaluate("document.querySelector('.tooltip-time').textContent"), firstBucket, '键盘可跳到末尾时间桶');
+  await evaluate("document.querySelector('.chart-stage').blur()");
   await screenshot('ui-usage-desktop');
   await navigate('使用文档');
   await waitFor("document.querySelectorAll('.doc-section').length===4", '文档页面');
@@ -362,8 +480,7 @@ try {
   await evaluate("document.querySelector('.n-drawer .n-base-close').click()");
   await navigate('API Keys');
   await waitFor("document.querySelector('.key-list')?.textContent.includes('桌面客户端')", '手机密钥分字段列表');
-  await evaluate("document.querySelector('.key-list summary').click()");
-  assert.ok(await evaluate("document.querySelector('.key-list details[open]').textContent.includes('每分钟上限')"), '手机密钥仍保留额度和用量');
+  assert.ok(await evaluate("document.querySelector('.key-list').textContent.includes('60 次/分钟') && document.querySelector('.key-list').textContent.includes('83%')"), '手机密钥仍保留额度和用量');
   await noOverflow('手机密钥展开');
   await screenshot('ui-keys-mobile');
   await evaluate("document.querySelector('.key-list [aria-label=编辑]').click()");
@@ -436,7 +553,9 @@ try {
     await evaluate(`${find}.click()`);
   }
   async function press(selector, label) {
-    await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el => el.textContent.trim() === ${JSON.stringify(label)}).click()`);
+    const find = `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el => el.textContent.trim() === ${JSON.stringify(label)} && el.offsetWidth)`;
+    await waitFor(`!!${find}`, label + ' 可见');
+    await evaluate(`${find}.click()`);
   }
   async function fill(selector, value) {
     await evaluate(`(() => { const input = document.querySelector(${JSON.stringify(selector)}); input.value = ${JSON.stringify(value)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -475,7 +594,7 @@ try {
   await waitFor(`document.querySelector('.n-drawer [aria-label="上游 API Key"]')?.placeholder === '已保存，留空保留'`, '编辑时已保存的密钥不回显');
   assert.equal(await evaluate(`document.querySelector('.n-drawer [aria-label="上游 API Key"]').value`), '');
   await fill('.n-drawer [aria-label=渠道名称]', 'UI 编辑渠道');
-  await press('.n-drawer .n-tabs-tab', '模型');
+  await press('.n-drawer .n-tabs-tab', '模型 (1)');
   await fill('.n-drawer [aria-label="模型 ID 1"]', 'glm-alias');
   await press('.model-editor button', '获取模型');
   await waitFor("Array.from(document.querySelectorAll('.n-message')).some(el=>el.textContent.includes('请手动添加模型 ID'))", '入口不支持时提示手动添加');
@@ -517,10 +636,12 @@ try {
   await selectOption('筛选渠道类型', 'Cloudflare Workers AI');
   const cfRow = "Array.from(document.querySelectorAll('.n-data-table-tbody tr')).find(row => row.textContent.includes('/p/cloudflare/v1'))";
   await waitFor(`!!${cfRow}`, 'Cloudflare 渠道出现在列表');
+  const cfCells = await tableFields('.providers-page', '/p/cloudflare/v1');
+  assert.deepEqual([cfCells['套餐'], cfCells['免费余量（N）']], ['Workers Paid', '8,750'], '套餐和余量独立列');
   await evaluate(`${cfRow}.querySelector('[aria-label=编辑]').click()`);
   await waitFor(`document.querySelector('.n-drawer [aria-label="Cloudflare API Token"]')?.placeholder === '已保存，留空保留'`, '已保存的 Cloudflare Token 不回显');
   assert.equal(await evaluate(`document.querySelector('.n-drawer [aria-label="Cloudflare API Token"]').value`), '');
-  await press('.n-drawer .n-tabs-tab', '模型');
+  await press('.n-drawer .n-tabs-tab', '模型 (0)');
   await press('.model-editor button', '获取模型');
   await waitFor("!!document.querySelector('.model-catalog')", 'Cloudflare 模型目录可以选择');
   await selectOption('选择要导入的模型', cloudflareModel);
@@ -551,23 +672,26 @@ try {
   await navigate('模型检测');
   await waitFor("!!document.querySelector('.model-tests-page .workspace-summary')", '模型检测页面');
   await waitFor("Array.from(document.querySelectorAll('.n-data-table-tr')).filter(row=>row.textContent.includes('429') && row.textContent.includes('上游限流')).length === 2", '模型检测显示新旧上游限流分类');
+  await evaluate("document.querySelector('.model-tests-table tbody [role=checkbox]').click()");
+  await waitFor("document.querySelector('.model-tests-page .workspace-footer')?.textContent.includes('已勾选 1 个')", '表格勾选状态正常回传');
+  await evaluate("document.querySelector('.model-tests-table tbody [role=checkbox]').click()");
   await noOverflow('桌面模型检测');
   await screenshot('ui-model-tests-desktop');
   await navigate('在线调试');
   await waitFor("!!document.querySelector('#playground-prompt')", '在线调试页面');
   await evaluate("(()=>{const input=document.querySelector('#playground-prompt');input.value='fixture prompt';input.dispatchEvent(new Event('input',{bubbles:true}))})()");
-  await evaluate("Array.from(document.querySelectorAll('.playground-editor-footer button')).find(button=>button.textContent.trim()==='发送').click()");
+  await press('.playground-editor-footer button', '发送请求');
   await waitFor("document.querySelector('.playground-response-text')?.textContent==='模拟回答'", '流式调试输出');
   await waitFor("document.querySelector('.playground-result .n-tag')?.textContent==='已完成'", '调试完成');
   await evaluate("document.querySelectorAll('.n-message .n-base-close').forEach(button=>button.click())");
   await noOverflow('桌面在线调试');
   assert.ok(await evaluate(`(() => {
     const [config, editor, result] = ['.playground-connections', '.playground-editor', '.playground-result'].map(selector => document.querySelector(selector).getBoundingClientRect());
-    return config.right <= editor.left && editor.right <= result.left && result.top === config.top;
-  })()`), '宽屏调试配置、编辑和结果并排');
+    return config.bottom <= editor.top && editor.right <= result.left && result.top === editor.top;
+  })()`), '宽屏调试连接栏在顶部，编辑和结果并排');
   await screenshot('ui-playground-desktop');
   playgroundFailure = true;
-  await evaluate("Array.from(document.querySelectorAll('.playground-editor-footer button')).find(button=>button.textContent.trim()==='发送').click()");
+  await press('.playground-editor-footer button', '发送请求');
   await waitFor("document.querySelector('.playground-result .n-tag')?.textContent==='失败'", '上游401反馈');
   assert.equal(await evaluate("!!document.querySelector('.login-form')"), false, '上游401不会退出管理登录');
   playgroundFailure = false;
@@ -575,7 +699,7 @@ try {
   await navigate('设置');
   await waitFor("!!document.querySelector('.settings-layout')", '设置页面');
   await noOverflow('桌面设置');
-  assert.ok(await evaluate("document.querySelector('.settings-navigation').getBoundingClientRect().right <= document.querySelector('#settings-backups').getBoundingClientRect().left"), '设置导航与内容在宽屏并排');
+  assert.ok(await evaluate("document.querySelector('.settings-navigation').getBoundingClientRect().bottom <= document.querySelector('#settings-backups').getBoundingClientRect().top"), '设置导航在内容上方');
   await screenshot('ui-settings-desktop');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
   for (const [name, selector, screenshotName] of [['模型检测', '.model-tests-page .workspace-summary', 'ui-model-tests-mobile'], ['在线调试', '#playground-prompt', 'ui-playground-mobile'], ['设置', '.settings-layout', 'ui-settings-mobile'], ['请求记录', '.usage-filter-bar', 'ui-requests-mobile']]) {
@@ -590,8 +714,8 @@ try {
   await new Promise(resolve => setTimeout(resolve, 500));
   assert.match(requestQuery, /id=request-1/, '请求ID传递到筛选接口');
   await screenshot('ui-more-filters-mobile');
-  await evaluate("Array.from(document.querySelectorAll('.more-filter-actions button')).find(button=>button.textContent.trim()==='重置筛选').click()");
-  await evaluate("Array.from(document.querySelectorAll('.more-filter-actions button')).find(button=>button.textContent.trim()==='完成').click()");
+  await press('.more-filter-actions button', '重置筛选');
+  await press('.more-filter-actions button', '完成');
   console.log('新增页面、渠道下拉、密钥轮换、流式调试和窄屏筛选检查通过');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await navigate('渠道接入');
@@ -642,22 +766,47 @@ try {
     ['模型检测', '.model-tests-page .workspace-summary', 'probes'], ['在线调试', '.playground-workbench', 'playground'],
     ['设置', '.settings-navigation', 'settings'], ['使用文档', '.docs-layout', 'docs'],
   ];
-  const layoutWidths = [320, 390, 768, 1024, 1280, 1440, 1920];
+  const layoutWidths = [320, 375, 390, 768, 1024, 1280, 1440, 1920];
+  const layoutTables = {
+    providers: { selector: '.providers-table', min: 1440, fields: ['名称', '优先级'] },
+    keys: { selector: '.keys-table', min: 1024, fields: ['密钥前缀', '今日请求'] },
+    usage: { selector: '.ranking-table', min: 1024, fields: ['渠道', '总 Tokens'] },
+    requests: { selector: '.requests-table', min: 1024, fields: ['模型', '耗时'] },
+    probes: { selector: '.model-tests-table', min: 1280, fields: ['上游模型', '总耗时'] },
+    settings: { selector: '.backup-files-table', min: 1280, fields: ['快照文件', '大小（KB）'] },
+    docs: { selector: '.doc-table-scroll', min: 1280, fields: ['渠道', '对外模型 ID'] },
+  };
+  const tableAt1440 = new Map();
   for (const width of layoutWidths) {
     await cdp('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: 1, mobile: width < 640 });
     for (const [name, selector, route] of routes) {
       await navigate(name);
       await waitFor(`!!document.querySelector(${JSON.stringify(selector)}) && location.hash === '#${route}'`, `${width}px ${name} mounted`);
       await noOverflow(`${width}px ${name}`);
-      assert.equal(await evaluate("document.querySelector('.connection-bar').offsetHeight"), 56, '顶栏高度稳定');
+      assert.equal(await evaluate("document.querySelector('.connection-bar').offsetHeight"), width <= 860 ? 48 : 92, '双层顶栏高度稳定');
       if (route === 'providers') {
         assert.equal(await evaluate("document.querySelectorAll('.data-workspace > .workspace-summary .metric-item').length"), 3, '渠道概览与列表在同一工作区');
-        assert.ok(await evaluate(`(() => {
-          const scopes = ['.provider-toolbar .search-input', '.provider-toolbar .n-button', '.sidebar-bottom'];
-          return scopes.every(selector => { const el = document.querySelector(selector); if (!el.offsetWidth) return true; const rect = el.getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth; });
-        })()`), '渠道搜索、新增和账号入口位于视口内');
+        const clipped = await evaluate(`(() => {
+          const scopes = ['.provider-toolbar .search-input', '.provider-toolbar .n-button--primary-type', '.masthead-logout'];
+          return scopes.flatMap(selector => {
+            const rect = document.querySelector(selector).getBoundingClientRect();
+            return rect.left >= -1 && rect.right <= innerWidth + 1 && rect.width ? [] : [{ selector, left: rect.left, right: rect.right, viewport: innerWidth }];
+          });
+        })()`);
+        assert.deepEqual(clipped, [], `${width}px 渠道搜索、新增和账号入口位于视口内`);
       }
-      if (width === 1024 && (route === 'providers' || route === 'keys')) await fixedActions('1024px ' + name);
+      if (width === 1024 && route === 'providers') await fixedActions('1024px ' + name);
+      const tableLayout = layoutTables[route];
+      if (tableLayout && width >= tableLayout.min) {
+        const { columns } = await tableFits(tableLayout.selector, `${width}px ${name}`);
+        if (width === 1440) tableAt1440.set(route, columns);
+        if (width === 1920) {
+          const before = tableAt1440.get(route);
+          for (const field of tableLayout.fields) assert.ok(columns[field] > before[field] + 5, `${name}的「${field}」列随容器变宽`);
+          if ('操作' in columns) assert.ok(Math.abs(columns['操作'] - before['操作']) <= 1, `${name}的操作列宽度不变`);
+        }
+      }
+      if (width <= 390 && route === 'usage') await waitFor("!!document.querySelector('.ranking-list')", '手机用量排行切换为卡片');
     }
   }
   await cdp('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
@@ -675,8 +824,13 @@ try {
   providers[0].health = { failures: 3, openUntil: Date.now() + 10000, lastError: 'upstream_error' };
   keys[0].expiresAt = providers[0].health.openUntil;
   await evaluate("document.querySelector('.refresh-button').click()");
-  const metric = label => `Array.from(document.querySelectorAll('.metric-strip dt')).find(el=>el.textContent.trim()===${JSON.stringify(label)})?.nextElementSibling?.firstChild?.textContent.trim()`;
+  const metric = label => `Array.from(document.querySelectorAll('.metric-strip dt')).find(el=>el.textContent.trim()===${JSON.stringify(label)})?.closest('.metric-item')?.querySelector('.metric-number')?.firstChild?.textContent.trim()`;
   await waitFor(`${metric('聚合模型总数')} === '3' && ${metric('熔断冷却中')} === '1'`, '模型去重，冷却计数更新');
+  await selectOption('筛选渠道类型', 'WorkBuddy');
+  const coolingCells = await tableFields('.providers-page', '/p/workbuddy/v1');
+  assert.deepEqual([coolingCells['健康状态'], coolingCells['失败次数']], ['冷却中', '3'], '健康状态不混入次数或秒数');
+  assert.match(coolingCells['冷却剩余'], /^\d+ s$/);
+  assert.ok(await evaluate("!!document.querySelector('.providers-page .n-data-table-tbody [aria-label=解除冷却]')"), '解除冷却保留在操作列');
   providers[1].enabled = false;
   await evaluate("document.querySelector('.refresh-button').click()");
   await waitFor(`${metric('聚合模型总数')} === '2'`, '仅聚合已启用渠道');

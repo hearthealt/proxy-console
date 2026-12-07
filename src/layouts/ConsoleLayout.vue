@@ -27,9 +27,7 @@ const emit = defineEmits<{ logout: [] }>()
 const message = useMessage()
 const { active, guideType, navigate, tabs } = useConsoleRouter()
 const {
-  data, now, loading, pending, autoRefresh, page, range,
-  providerFilter, keyFilter, statusFilter, customRange, sourceFilter,
-  requestIdFilter, modelFilter, errorFilter, minDuration, maxDuration,
+  data, now, loading, pending, autoRefresh, viewRequest,
   inspectQuota, loadData, loadView, invalidate,
 } = provideConsoleStore(active)
 
@@ -46,7 +44,6 @@ const baseUrl = window.location.origin + '/v1'
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 let timer: ReturnType<typeof setInterval> | undefined
-let filterTimer: ReturnType<typeof setTimeout> | undefined
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 let refreshRunning = false
 let queuedRefresh: { feedback: boolean } | undefined
@@ -181,16 +178,8 @@ async function logout() {
   try { await signOut(); message.success('已退出登录'); emit('logout') } catch (e) { message.error((e as Error).message) }
 }
 
-watch([active, range, providerFilter, keyFilter, statusFilter, customRange, sourceFilter], () => {
-  page.value = 1
+watch(viewRequest, () => {
   loadView().catch(e => message.error(e.message))
-})
-watch([modelFilter, errorFilter, minDuration, maxDuration, requestIdFilter], () => {
-  if (filterTimer) clearTimeout(filterTimer)
-  filterTimer = setTimeout(() => { page.value = 1; loadView().catch(e => message.error(e.message)) }, 350)
-})
-watch(page, () => {
-  if (active.value === 'requests') loadView().catch(e => message.error(e.message))
 })
 
 onMounted(() => {
@@ -207,7 +196,6 @@ onUnmounted(() => {
   mobileLayout.removeEventListener('change', closeOnDesktop)
   window.removeEventListener('keydown', onGlobalKeydown)
   if (timer) clearInterval(timer)
-  if (filterTimer) clearTimeout(filterTimer)
   if (copyTimer) clearTimeout(copyTimer)
   quotaAttempts.clear()
   invalidate()

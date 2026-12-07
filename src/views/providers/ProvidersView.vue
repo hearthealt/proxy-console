@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, h, ref, watch } from 'vue'
 import {
-  NButton, NIcon, NInput, NSelect, NDataTable, NSwitch, NTag,
-  NEmpty, NSpin, NPagination, NPopover, type DataTableColumns,
+  NButton, NIcon, NInput, NSelect, NSwitch, NTag,
+  NEmpty, NSpin, NPagination, NPopover, type DataTableBaseColumn,
 } from 'naive-ui'
 import {
   Plus, Pencil, Search, ArrowUpRight, ArrowsShuffle, Box, Activity,
@@ -10,6 +10,7 @@ import {
 } from '@vicons/tabler'
 import MetricStrip from '@/components/ui/MetricStrip.vue'
 import DataWorkspace from '@/components/ui/DataWorkspace.vue'
+import AdaptiveDataTable from '@/components/ui/AdaptiveDataTable.vue'
 import { updateProvider, deleteProvider, resetProvider } from '@/api/providers'
 import { date, shortDate, number } from '@/utils/format'
 import { cloudflarePlanLabel, cloudflareQuotaSource, codingPlanUsageUrl } from '@/utils/provider-quota'
@@ -157,7 +158,7 @@ const healthCell = ({ row }: { row: Provider }) => isCooling(row)
     { default: () => row.health?.failures ? `失败 ${row.health.failures}` : '正常' },
   )
 
-const quotaCell = ({ row }: { row: Provider }) => {
+const quotaCell = ({ row, table }: { row: Provider; table?: boolean }) => {
   const q = row.quota
   if (!q) return h('span', { class: 'muted' }, '—')
   const popover = { trigger: 'click', placement: 'bottom', style: { maxWidth: 'min(320px, calc(100vw - 24px))' } } as const
@@ -172,7 +173,9 @@ const quotaCell = ({ row }: { row: Provider }) => {
   if (q.kind === 'cloudflare') {
     const estimated = q.source === 'local'
     const prefix = q.plan === 'paid' ? 'Paid · ' : ''
-    const label = q.exhausted ? (estimated ? '估算耗尽' : '免费余量耗尽') : prefix + (estimated ? '估余 ' : '余 ') + number(q.remainingNeurons)
+    const label = table
+      ? (estimated ? '≈ ' : '') + number(q.remainingNeurons)
+      : q.exhausted ? (estimated ? '估算耗尽' : '免费余量耗尽') : prefix + (estimated ? '估余 ' : '余 ') + number(q.remainingNeurons)
     const toneClass = q.exhausted ? 'quota-pill-danger' : q.remainingNeurons < 2000 || q.plan === 'paid' ? 'quota-pill-warn' : ''
     return h(NPopover, popover, {
       trigger: () => h('button', { type: 'button', class: ['quota-pill-btn', toneClass], 'aria-label': row.name + ' 套餐与余量：' + label }, label),
@@ -189,7 +192,7 @@ const quotaCell = ({ row }: { row: Provider }) => {
     })
   }
 
-  const label = '5h 估用 ' + number(q.used5h)
+  const label = (table ? '≈ ' : '5h 估用 ') + number(q.used5h)
   return h(NPopover, popover, {
     trigger: () => h('button', { type: 'button', class: ['quota-pill-btn', q.rateLimitedAt ? 'quota-pill-warn' : ''], 'aria-label': row.name + ' Coding Plan：' + label }, label),
     default: () => h('div', { class: 'provider-quota-popover' }, [
@@ -205,24 +208,39 @@ const quotaCell = ({ row }: { row: Provider }) => {
   })
 }
 
-const actionsCell = ({ row }: { row: Provider }) => h('div', { class: 'cell-actions' }, [
+const actionsCell = ({ row, table }: { row: Provider; table?: boolean }) => h('div', { class: 'cell-actions' }, [
+  table && isCooling(row) ? h(NButton, {
+    size: 'small', quaternary: true, type: 'warning', disabled: pending.value.has(row.id),
+    title: '解除冷却', 'aria-label': '解除冷却',
+    onClick: () => run(row.id, () => resetProvider(row.id), '冷却已解除'),
+  }, { icon: () => h(NIcon, { component: RotateClockwise }) }) : null,
   actionButton('编辑', Pencil, () => emit('edit', row), pending.value.has(row.id)),
   deleteButton(row.id, () => deleteProvider(row.id), row.enabled || pending.value.has(row.id), row.name, row.enabled ? '请先停用渠道' : undefined),
 ])
 
-// 一列一种数据，主文本与路径列使用 minWidth 自适应填充剩余宽度，数值/状态/操作列保持紧凑固定宽度
-const columns: DataTableColumns<Provider> = [
-  { title: '名称', key: 'name', minWidth: 160, ellipsis: { tooltip: true }, sorter: (a, b) => a.name.localeCompare(b.name, 'zh-CN'), render: row => h(nameCell, { row }) },
-  { title: '类型', key: 'type', width: 154, render: row => h(typeCell, { row }) },
-  { title: '状态', key: 'enabled', width: 96, render: row => h(stateCell, { row }) },
-  { title: '代理入口', key: 'endpoint', minWidth: 180, render: row => h(endpointCell, { row }) },
-  { title: '模型数', key: 'models', width: 84, align: 'right', sorter: (a, b) => a.models.length - b.models.length, render: row => h(modelsCell, { row }) },
-  { title: '优先级', key: 'priority', width: 82, align: 'right', sorter: (a, b) => a.priority - b.priority, render: row => number(row.priority) },
-  { title: '套餐与余量', key: 'quota', width: 148, render: row => h(quotaCell, { row }) },
-  { title: '健康状态', key: 'health', width: 124, render: row => h(healthCell, { row }) },
-  { title: '重置日期', key: 'expiresAt', width: 142, sorter: (a, b) => (a.expiresAt || Infinity) - (b.expiresAt || Infinity), render: row => h('span', { title: date(row.expiresAt) }, shortDate(row.expiresAt)) },
-  { title: '操作', key: 'actions', width: 108, fixed: 'right', align: 'right', render: row => h(actionsCell, { row }) },
+const hasCloudflare = computed(() => filteredProviders.value.some(row => row.quota?.kind === 'cloudflare'))
+const hasCodingPlan = computed(() => filteredProviders.value.some(row => row.quota?.kind === 'zai_coding'))
+const quotaColumns: DataTableBaseColumn<Provider>[] = [
+  { title: '套餐', key: 'plan', width: 108, ellipsis: { tooltip: true }, render: ({ quota: q }) => q?.kind === 'cloudflare' ? cloudflarePlanLabel(q.plan) : q?.kind === 'zai_coding' && q.tier ? q.tierLabel : '—' },
+  { title: '免费余量（N）', key: 'cloudflareRemaining', width: 108, align: 'right', render: row => row.quota?.kind === 'cloudflare' ? h(quotaCell, { row, table: true }) : '—' },
+  { title: '5h 已用积分', key: 'codingUsed', width: 108, align: 'right', render: row => row.quota?.kind === 'zai_coding' ? h(quotaCell, { row, table: true }) : '—' },
 ]
+const columns = computed<DataTableBaseColumn<Provider>[]>(() => [
+  { title: '名称', key: 'name', minWidth: 112, ellipsis: { tooltip: true }, sorter: (a, b) => a.name.localeCompare(b.name, 'zh-CN'), render: row => h(nameCell, { row }) },
+  { title: '类型', key: 'type', minWidth: 118, ellipsis: { tooltip: true }, render: row => h(typeCell, { row }) },
+  { title: '状态', key: 'enabled', width: 90, render: row => h(stateCell, { row }) },
+  { title: '代理入口', key: 'endpoint', minWidth: 144, render: row => h(endpointCell, { row }) },
+  { title: '模型数', key: 'models', width: 76, align: 'right', sorter: (a, b) => a.models.length - b.models.length, render: row => h(modelsCell, { row }) },
+  { title: '优先级', key: 'priority', width: 76, align: 'right', sorter: (a, b) => a.priority - b.priority, render: row => number(row.priority) },
+  ...quotaColumns.filter(({ key }) => key === 'plan' ? hasCloudflare.value || hasCodingPlan.value : key === 'cloudflareRemaining' ? hasCloudflare.value : hasCodingPlan.value),
+  { title: '健康状态', key: 'health', width: 88, render: row => h(NTag, { size: 'small', bordered: false, type: isCooling(row) || row.health?.failures ? 'warning' : 'success' }, {
+    default: () => isCooling(row) ? '冷却中' : row.health?.failures ? '异常' : '正常',
+  }) },
+  { title: '失败次数', key: 'failures', width: 86, align: 'right', render: row => number(row.health?.failures) },
+  { title: '冷却剩余', key: 'cooldown', width: 84, align: 'right', render: row => isCooling(row) ? `${coolingSeconds(row)} s` : '—' },
+  { title: '重置日期', key: 'expiresAt', width: 136, sorter: (a, b) => (a.expiresAt || Infinity) - (b.expiresAt || Infinity), render: row => h('span', { title: date(row.expiresAt) }, shortDate(row.expiresAt)) },
+  { title: '操作', key: 'actions', width: 126, fixed: 'right', align: 'right', render: row => h(actionsCell, { row, table: true }) },
+])
 </script>
 
 <template>
@@ -419,13 +437,13 @@ const columns: DataTableColumns<Provider> = [
       </n-spin>
 
       <!-- 桌面端：一列一义自适应调度表格视图 -->
-      <n-data-table
+      <AdaptiveDataTable
         v-else
+        class="providers-table"
         :columns="columns"
         :data="visibleProviders"
         :loading="loading"
         :bordered="false"
-        :scroll-x="1278"
         size="small"
         :row-key="(p: Provider) => p.id"
       >
@@ -435,7 +453,7 @@ const columns: DataTableColumns<Provider> = [
             <template v-if="data.providers.length" #extra><n-button size="small" @click="clearFilters">清除筛选</n-button></template>
           </n-empty>
         </template>
-      </n-data-table>
+      </AdaptiveDataTable>
 
       <template #footer>
         <span>共 {{ number(filteredProviders.length) }} 个渠道</span>

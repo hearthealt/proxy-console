@@ -72,7 +72,7 @@ export interface Summary {
 }
 export interface GroupSummary extends Summary { id: string; name: string }
 export interface Stats extends Summary {
-  buckets: { ts: number; requests: number; errors: number; tokens: number }[]
+  buckets: { ts: number; requests: number; errors: number; disconnected?: number; tokens: number }[]
   providers: GroupSummary[]; keys: GroupSummary[]; models: GroupSummary[]
 }
 export interface UsageRecord {

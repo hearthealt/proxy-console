@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue'
 import {
-  NButton, NDataTable, NEmpty, NForm, NFormItem, NIcon, NInput,
+  NButton, NEmpty, NForm, NFormItem, NIcon, NInput,
   NInputNumber, NSwitch, NCheckbox, NPopconfirm, NTag, useMessage, type DataTableColumns,
 } from 'naive-ui'
 import { Archive, Check, Download, FileImport, Lock, Refresh, Upload, User, X } from '@vicons/tabler'
+import AdaptiveDataTable from '@/components/ui/AdaptiveDataTable.vue'
 import {
   getBackupSettings, getAccount, saveBackupSettings, exportBackup as createArchive,
   previewBackup, restoreBackup, getBackup, changeAdminPassword, revokeSession,
@@ -147,7 +148,7 @@ const fileColumns: DataTableColumns<BackupSettings['files'][number]> = [
   {
     title: '操作',
     key: 'actions',
-    width: 78,
+    width: 84,
     fixed: 'right',
     align: 'right',
     render: r => h(
@@ -180,7 +181,7 @@ const sessionColumns: DataTableColumns<Session> = [
   {
     title: '操作',
     key: 'actions',
-    width: 78,
+    width: 84,
     fixed: 'right',
     align: 'right',
     render: r => h(
@@ -278,18 +279,18 @@ onMounted(load)
             <template #icon><n-icon :component="Refresh" /></template>
           </n-button>
         </div>
-        <n-data-table
+        <AdaptiveDataTable
+          class="backup-files-table"
           :columns="fileColumns"
           :data="settings.files"
           :loading="loading"
           :bordered="false"
-          :scroll-x="625"
           size="small"
           :row-key="(file: BackupSettings['files'][number]) => file.name"
           :pagination="settings.files.length > 10 ? { pageSize: 10 } : false"
         >
           <template #empty><n-empty size="small" description="暂无自动快照记录" /></template>
-        </n-data-table>
+        </AdaptiveDataTable>
       </div>
     </section>
 
@@ -327,7 +328,7 @@ onMounted(load)
             </div>
             <n-tag size="small" :bordered="false" type="success">解密通过</n-tag>
           </div>
-          <n-data-table :columns="previewColumns" :data="preview.providers" :bordered="false" size="small" :scroll-x="440" :pagination="preview.providers.length > 10 ? { pageSize: 10 } : false" />
+          <AdaptiveDataTable :columns="previewColumns" :data="preview.providers" :bordered="false" size="small" :pagination="preview.providers.length > 10 ? { pageSize: 10 } : false" />
           <div class="settings-restore-footer">
             <n-checkbox v-model:checked="confirmed" :disabled="busy">确认用此备份替换现有渠道与密钥</n-checkbox>
             <n-popconfirm @positive-click="restore">
@@ -382,12 +383,11 @@ onMounted(load)
             </n-popconfirm>
           </div>
         </div>
-        <n-data-table
+        <AdaptiveDataTable
           :columns="sessionColumns"
           :data="sessions"
           :loading="loading"
           :bordered="false"
-          :scroll-x="680"
           size="small"
           :row-key="(session: Session) => session.id"
           :pagination="sessions.length > 10 ? { pageSize: 10 } : false"

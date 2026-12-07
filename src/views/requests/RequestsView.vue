@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref, type VNodeChild } from 'vue'
 import {
-  NButton, NIcon, NDataTable, NSpin, NTag, NPagination,
+  NButton, NIcon, NSpin, NTag, NPagination,
   NPopover, NCheckboxGroup, NCheckbox, NEmpty, useMessage, type DataTableColumns,
 } from 'naive-ui'
 import { ArrowUpRight, AdjustmentsHorizontal, Download, ListDetails } from '@vicons/tabler'
 import DataWorkspace from '@/components/ui/DataWorkspace.vue'
+import AdaptiveDataTable from '@/components/ui/AdaptiveDataTable.vue'
 import UsageFilters from '@/components/usage/UsageFilters.vue'
 import RequestDetail from '@/components/requests/RequestDetail.vue'
 import { exportRequests } from '@/api/usage'
@@ -17,7 +18,7 @@ import { useConsoleStore } from '@/store/console'
 import type { UsageRecord } from '@/types'
 
 const message = useMessage()
-const { records, total, page, loading, requestFields, query } = useConsoleStore()
+const { records, total, page, pageSize, loading, requestFields, query } = useConsoleStore()
 
 const exportBusy = ref(false)
 const layout = ref<HTMLElement | null>(null)
@@ -127,13 +128,8 @@ const FieldValue = ({ field, row }: { field: RecordField; row: UsageRecord }) =>
 
 const visibleRecordColumns = computed<DataTableColumns<UsageRecord>>(() => [
   ...selectedFields.value,
-  { title: '操作', key: 'actions', width: 78, fixed: 'right', align: 'right', render: r => actionButton('详情', ArrowUpRight, () => openDetail(r)) },
+  { title: '操作', key: 'actions', width: 98, fixed: 'right', align: 'right', render: r => actionButton('详情', ArrowUpRight, () => openDetail(r)) },
 ])
-
-const recordScrollWidth = computed(() => visibleRecordColumns.value.reduce((sum, c) => {
-  const col = c as { width?: number; minWidth?: number }
-  return sum + (col.width ?? col.minWidth ?? 120)
-}, 0))
 
 const defaultRequestFields = ['ts', 'providerName', 'keyName', 'model', 'ok', 'durationMs', 'totalTokens']
 const recordFieldOptions = recordColumns.map(({ title, key }) => ({ label: title, value: key }))
@@ -189,13 +185,13 @@ function rowProps(row: UsageRecord) {
         </UsageFilters>
       </template>
 
-      <n-data-table
+      <AdaptiveDataTable
         v-if="!compact"
+        class="requests-table"
         :columns="visibleRecordColumns"
         :data="records"
         :loading="loading"
         :bordered="false"
-        :scroll-x="recordScrollWidth"
         :row-props="rowProps"
         size="small"
         :row-key="(r: UsageRecord) => r.id"
@@ -205,7 +201,7 @@ function rowProps(row: UsageRecord) {
             <template #icon><n-icon :component="ListDetails" /></template>
           </n-empty>
         </template>
-      </n-data-table>
+      </AdaptiveDataTable>
 
       <n-spin v-else :show="loading">
         <ul v-if="records.length" class="compact-list request-list">
@@ -233,7 +229,7 @@ function rowProps(row: UsageRecord) {
       <template #footer>
         <span>共 {{ number(total) }} 条记录</span>
         <span v-if="!compact && records.length" class="muted">点击任意行可在右侧检视详情（↑↓ 翻阅）</span>
-        <n-pagination v-model:page="page" :item-count="total" :page-size="20" :page-slot="compact ? 3 : 5" size="small" />
+        <n-pagination v-model:page="page" :item-count="total" :page-size="pageSize" :page-slot="compact ? 3 : 5" size="small" />
       </template>
 
       <template v-if="canInlineInspect && detailOpen && selectedRecord" #inspector>

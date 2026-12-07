@@ -194,7 +194,7 @@ watch(() => props.show, async open => {
   activeIndex.value = 0
   await nextTick()
   inputEl.value?.focus()
-})
+}, { immediate: true })
 
 watch(query, () => { activeIndex.value = 0 })
 

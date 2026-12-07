@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
-import { NButton, NDataTable, NEmpty, NIcon, NInput, NProgress, NSelect, NTag, useMessage, type DataTableColumns } from 'naive-ui'
+import { NButton, NEmpty, NIcon, NInput, NProgress, NSelect, NTag, useMessage, type DataTableColumns } from 'naive-ui'
 import { Activity, Box, CircleCheck, AlertTriangle, Flask, PlayerPlay, PlayerStop, Refresh, RotateClockwise, Search } from '@vicons/tabler'
 import MetricStrip from '@/components/ui/MetricStrip.vue'
 import DataWorkspace from '@/components/ui/DataWorkspace.vue'
+import AdaptiveDataTable from '@/components/ui/AdaptiveDataTable.vue'
 import { getProbes, testModels } from '@/api/models'
 import { date, shortDate, duration, number } from '@/utils/format'
 import { errorLabel } from '@/utils/request-status'
@@ -128,7 +129,7 @@ const columns = computed<DataTableColumns<Row>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 76,
+    width: 84,
     fixed: 'right',
     align: 'right',
     render: r => h(
@@ -230,12 +231,12 @@ onUnmounted(() => {
         <n-progress v-if="busy" type="line" :percentage="progress" :show-indicator="false" :height="3" :border-radius="0" :processing="true" />
       </template>
 
-      <n-data-table
+      <AdaptiveDataTable
+        class="model-tests-table"
         :columns="columns"
         :data="filteredRows"
         :row-key="(r: Row) => r.id"
         :checked-row-keys="selected"
-        :scroll-x="1120"
         :bordered="false"
         size="small"
         :pagination="filteredRows.length > 15 ? { pageSize: 15 } : false"
@@ -246,7 +247,7 @@ onUnmounted(() => {
             <template #icon><n-icon :component="Flask" /></template>
           </n-empty>
         </template>
-      </n-data-table>
+      </AdaptiveDataTable>
 
       <template #footer>
         <span>共 {{ number(filteredRows.length) }} 个模型</span>
