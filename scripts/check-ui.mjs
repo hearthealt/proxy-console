@@ -381,12 +381,14 @@ try {
   await evaluate("Array.from(document.querySelectorAll('.key-modal button')).find(button=>button.textContent.trim()==='取消').click()");
   await navigate('请求记录');
   await waitFor("document.querySelectorAll('.n-data-table-tbody tr').length >= 10", '请求列表');
-  assert.equal(await evaluate("document.querySelectorAll('.n-data-table-th').length"), 8);
+  assert.equal(await evaluate("document.querySelectorAll('.requests-table .n-data-table-th').length"), 9);
+  assert.equal((await tableFields('.requests-table', records[0].model))['访问 IP'], records[0].client, '请求记录默认以独立列显示访问 IP');
   const requestsWide = await tableFits('.requests-table', '请求列表');
   await screenshot('ui-requests-desktop');
   await evaluate("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='详情').click()");
   await waitFor("Array.from(document.querySelectorAll('.request-details dt')).some(field => field.textContent === '缓存读取 Tokens')", '缓存请求详情');
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.request-details dt')).find(field=>field.textContent==='缓存读取 Tokens').nextElementSibling.textContent"), '48');
+  assert.equal(await evaluate("Array.from(document.querySelectorAll('.request-details dt')).find(field=>field.textContent==='访问 IP')?.nextElementSibling.textContent"), records[0].client, '详情显示访问 IP');
   await screenshot('ui-request-detail');
   await waitFor("!!document.querySelector('.inline-inspector') && !document.querySelector('.n-drawer')", '桌面在列表旁内联检视');
   const requestsSplit = await tableFits('.requests-table', '内联详情旁的请求列表');
@@ -493,6 +495,7 @@ try {
   await press('.key-modal button', '取消');
   await navigate('请求记录');
   await waitFor("document.querySelectorAll('.request-list li').length >= 10", '手机请求分字段列表');
+  assert.equal(await evaluate("Array.from(document.querySelectorAll('.request-list li:first-child dt')).find(field=>field.textContent==='访问 IP')?.nextElementSibling.textContent"), records[0].client, '手机请求列表显示访问 IP');
   await evaluate("document.querySelector('[aria-label=选择显示字段]').click()");
   await waitFor("!!document.querySelector('.column-options')", '手机可自定义请求字段');
   await press('.column-options .n-checkbox', '状态码');

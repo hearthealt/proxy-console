@@ -14,7 +14,7 @@ import { date, shortDate, duration, number, money } from '@/utils/format'
 import { errorLabel, requestResult } from '@/utils/request-status'
 import { actionButton } from '@/composables/useTableActions'
 import { useElementWidth } from '@/composables/useElementWidth'
-import { useConsoleStore } from '@/store/console'
+import { defaultRequestFields, useConsoleStore } from '@/store/console'
 import type { UsageRecord } from '@/types'
 
 const message = useMessage()
@@ -87,15 +87,16 @@ type RecordField = {
 // 一列一种数据：可变长文本列采用 minWidth 自动伸缩占满宽屏，定长数值/时间/标签列采用紧凑固定宽度并对齐
 const recordColumns: RecordField[] = [
   { title: '请求 ID', key: 'id', minWidth: 210, ellipsis: { tooltip: true }, render: r => h('code', { class: 'req-id-code' }, r.id || '—') },
-  { title: '时间', key: 'ts', width: 132, render: r => h('span', { title: date(r.ts) }, shortDate(r.ts)) },
-  { title: '渠道', key: 'providerName', minWidth: 128, ellipsis: { tooltip: true }, render: r => r.providerName || '—' },
-  { title: '密钥名称', key: 'keyName', minWidth: 128, ellipsis: { tooltip: true }, render: r => r.keyName || '—' },
-  { title: '模型', key: 'model', minWidth: 172, ellipsis: { tooltip: true }, render: r => h('code', { class: 'model-inline-code' }, r.model || '—') },
+  { title: '时间', key: 'ts', width: 124, ellipsis: { tooltip: true }, render: r => h('span', { title: date(r.ts) }, shortDate(r.ts)) },
+  { title: '访问 IP', key: 'client', width: 132, ellipsis: { tooltip: true }, render: r => r.client ? h('code', r.client) : '—' },
+  { title: '渠道', key: 'providerName', minWidth: 96, ellipsis: { tooltip: true }, render: r => r.providerName || '—' },
+  { title: '密钥名称', key: 'keyName', minWidth: 96, ellipsis: { tooltip: true }, render: r => r.keyName || '—' },
+  { title: '模型', key: 'model', minWidth: 132, ellipsis: { tooltip: true }, render: r => h('code', { class: 'model-inline-code' }, r.model || '—') },
   { title: '上游模型', key: 'upstreamModel', minWidth: 180, ellipsis: { tooltip: true }, render: r => r.upstreamModel || '—' },
   {
     title: '结果',
     key: 'ok',
-    width: 78,
+    width: 76,
     render: r => h(
       NTag,
       { type: r.ok ? 'success' : r.errorCode === 'client_disconnected' ? 'warning' : 'error', size: 'small', bordered: false },
@@ -103,17 +104,16 @@ const recordColumns: RecordField[] = [
     ),
   },
   { title: '状态码', key: 'status', width: 76, align: 'right', render: r => r.status ?? '—' },
-  { title: '耗时', key: 'durationMs', width: 88, align: 'right', render: r => duration(r.durationMs) },
+  { title: '耗时', key: 'durationMs', width: 84, align: 'right', render: r => duration(r.durationMs) },
   { title: '首字延迟', key: 'firstTokenMs', width: 94, align: 'right', render: r => duration(r.firstTokenMs) },
   { title: '输入 Tokens', key: 'promptTokens', width: 110, align: 'right', render: r => number(r.promptTokens) },
   { title: '输出 Tokens', key: 'completionTokens', width: 110, align: 'right', render: r => number(r.completionTokens) },
   { title: '推理 Tokens', key: 'reasoningTokens', width: 110, align: 'right', render: r => number(r.reasoningTokens) },
   { title: '缓存读取 Tokens', key: 'cachedTokens', width: 132, align: 'right', render: r => number(r.cachedTokens) },
   { title: '缓存写入 Tokens', key: 'cacheWriteTokens', width: 132, align: 'right', render: r => number(r.cacheWriteTokens) },
-  { title: '总 Tokens', key: 'totalTokens', width: 102, align: 'right', render: r => number(r.totalTokens) },
+  { title: '总 Tokens', key: 'totalTokens', width: 98, align: 'right', render: r => number(r.totalTokens) },
   { title: '费用（USD）', key: 'cost', width: 108, align: 'right', render: r => money(r.cost) },
   { title: '流式', key: 'stream', width: 68, align: 'center', render: r => r.stream ? '是' : '否' },
-  { title: '客户端 IP', key: 'client', width: 132, render: r => r.client ?? '—' },
   { title: '错误码', key: 'errorCode', minWidth: 150, ellipsis: { tooltip: true }, render: r => r.errorCode ?? '—' },
   { title: '错误原因', key: 'errorReason', minWidth: 136, ellipsis: { tooltip: true }, render: r => errorLabel(r.errorCode, r.status) },
   { title: '来源', key: 'source', width: 88, render: r => r.source === 'probe' ? '模型检测' : r.source === 'playground' ? '在线调试' : '客户端' },
@@ -131,7 +131,6 @@ const visibleRecordColumns = computed<DataTableColumns<UsageRecord>>(() => [
   { title: '操作', key: 'actions', width: 98, fixed: 'right', align: 'right', render: r => actionButton('详情', ArrowUpRight, () => openDetail(r)) },
 ])
 
-const defaultRequestFields = ['ts', 'providerName', 'keyName', 'model', 'ok', 'durationMs', 'totalTokens']
 const recordFieldOptions = recordColumns.map(({ title, key }) => ({ label: title, value: key }))
 const isDefaultColumns = computed(() => (
   requestFields.value.length === defaultRequestFields.length

@@ -5,6 +5,8 @@ import { preference } from './preferences'
 import type { Bootstrap, Stats, UsageGroup, UsageRecord } from '@/types'
 import type { ConsoleRouteId } from '@/router'
 
+export const defaultRequestFields: readonly string[] = ['ts', 'client', 'providerName', 'keyName', 'model', 'ok', 'durationMs', 'totalTokens']
+
 function createConsoleStore(active: Ref<ConsoleRouteId>) {
   const data = ref<Bootstrap>({ providers: [], keys: [], types: [] }), loading = ref(false)
   const stats = ref<Stats | null>(null), records = ref<UsageRecord[]>([]), total = ref(0), page = ref(1)
@@ -13,7 +15,7 @@ function createConsoleStore(active: Ref<ConsoleRouteId>) {
   const modelFilter = preference('modelFilter', ''), errorFilter = preference('errorFilter', ''), minDuration = preference<number | null>('minDuration', null), maxDuration = preference<number | null>('maxDuration', null)
   const customRange = preference<[number, number] | null>('customRange', null)
   const sourceFilter = preference<string | null>('sourceFilter', null), requestIdFilter = preference('requestIdFilter', '')
-  const requestFields = preference('requestFields', ['ts', 'providerName', 'keyName', 'model', 'ok', 'durationMs', 'totalTokens'])
+  const requestFields = preference('requestFields', [...defaultRequestFields])
   const pageSize = 20
   const immediateFilters = computed(() => {
     const params = new URLSearchParams({ range: range.value })

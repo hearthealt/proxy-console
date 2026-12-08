@@ -88,6 +88,7 @@ const groups = computed(() => {
       name: '请求上下文',
       rows: [
         ['时间', date(r.ts)],
+        ['访问 IP', r.client || '—'],
         ['状态码', String(r.status)],
         ['渠道', r.providerName || '—'],
         ['密钥名称', r.keyName || '—'],
@@ -123,7 +124,6 @@ const groups = computed(() => {
         ['消息条数', token(r.messageCount)],
         ['输出上限', token(r.maxTokens)],
         ['Temperature', token(r.temperature)],
-        ['客户端 IP', r.client || '—'],
         ['错误原因', errorLabel(r.errorCode, r.status)],
         ['错误码', r.errorCode || '—'],
         ['请求 ID', r.id],
